@@ -1,0 +1,46 @@
+{
+  "steps": [
+    { "expect": "prompt" },
+    {
+      "update": {
+        "sessionUpdate": "session_info_update",
+        "title": "Greeting",
+        "updatedAt": "2026-11-26T13:12:56.438Z"
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": { "type": "text", "text": "Hello" },
+        "messageId": "msg_fake_hello_1"
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": { "type": "text", "text": ", " },
+        "messageId": "msg_fake_hello_1"
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": { "type": "text", "text": "world!" },
+        "messageId": "msg_fake_hello_1"
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "usage_update",
+        "used": 28808,
+        "size": 1000000,
+        "cost": { "amount": 0.0058872, "currency": "USD" },
+        "_meta": {
+          "_claude/origin": { "kind": "human" },
+          "_claude/model": "claude-haiku-5-5"
+        }
+      }
+    },
+    { "stop": "end_turn" }
+  ]
+}

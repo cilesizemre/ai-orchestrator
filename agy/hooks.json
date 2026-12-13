@@ -1,0 +1,17 @@
+{
+  "ai-impl-child-guard": {
+    "PreToolUse": [
+      { "matcher": "*", "hooks": [ { "type": "command", "command": "@AGY_DIR@/child-guard.sh", "timeout": 10 } ] }
+    ]
+  },
+  "ai-impl-coordinator-guard": {
+    "PreToolUse": [
+      { "matcher": "*", "hooks": [ { "type": "command", "command": "@AGY_DIR@/coordinator-guard.sh", "timeout": 10 } ] }
+    ]
+  },
+  "ai-impl-role": {
+    "SessionStart": [
+      { "type": "command", "command": "@AGY_DIR@/role-hook.sh", "timeout": 10 }
+    ]
+  }
+}

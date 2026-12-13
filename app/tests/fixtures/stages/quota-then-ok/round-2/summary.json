@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "stage_id": "st-20261126T175339-0cab",
+  "round": 2,
+  "backend": "stub2",
+  "model": {
+    "requested": "neon",
+    "resolved": "stub/neon"
+  },
+  "effort": {
+    "requested": "high",
+    "applied": "high",
+    "limit": null,
+    "clamped": false,
+    "note": "stub effort high"
+  },
+  "score": null,
+  "status": "ok",
+  "child_exit": 0,
+  "models": "stub/model",
+  "session": "ses-q2",
+  "resumed_session": null,
+  "cost": {
+    "tokens": "in 12000, out 850"
+  },
+  "notes": [
+    "stub_note: ok",
+    "tokens: in 12000, out 850"
+  ],
+  "fallbacks": [
+    "fallback: stub1 quota -> stub2"
+  ],
+  "started_at": "2026-11-26T14:53:40Z",
+  "ended_at": "2026-11-26T14:53:40Z"
+}

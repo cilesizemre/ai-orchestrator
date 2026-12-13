@@ -1,0 +1,1 @@
+{"type":"result","subtype":"success","is_error":false,"duration_ms":1500,"duration_api_ms":1200,"num_turns":1,"result":"Completed the second fixture task.","session_id":"00000000-0000-4000-9000-000000000002","modelUsage":{"deepseek-v4-pro[1m]":{"inputTokens":2000,"outputTokens":80,"cacheReadInputTokens":140}},"permission_denials":[],"api_error_status":null}

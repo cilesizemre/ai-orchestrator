@@ -1,0 +1,2 @@
+{"event":"init","conversation_id":"66666666-6666-4666-8666-666666666666","init":{"model":"claude-sonnet-5-5-low"}}
+{"event":"result","result":{"conversation_id":"66666666-6666-4666-8666-666666666666","status":"ERROR","response":"","duration_seconds":1,"usage":{},"error":"Third-party quota reached. Resets in 2h6m5s."}}

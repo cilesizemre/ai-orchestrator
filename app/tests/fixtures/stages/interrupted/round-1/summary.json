@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "stage_id": "st-20261129T205856-98d3",
+  "round": 1,
+  "backend": "stub",
+  "model": {
+    "requested": "x",
+    "resolved": "stub/x"
+  },
+  "effort": {
+    "requested": "high",
+    "applied": "high",
+    "limit": null,
+    "clamped": false,
+    "note": "stub effort high",
+    "kind": "known",
+    "fixed_allowed": false
+  },
+  "score": null,
+  "status": "failed",
+  "provider_status": "failed",
+  "disposition": null,
+  "resolved": null,
+  "child_exit": null,
+  "models": "unconfirmed",
+  "session": null,
+  "resumed_session": null,
+  "cost": {},
+  "notes": [
+    "WARNING: round 1 was stopped by a signal before the child finished (exit 143)",
+    "The child's work is kept in /tmp/fixture-state/st-20261129T205856-98d3/checkout; the round's starting copy is /tmp/fixture-state/st-20261129T205856-98d3/round-1/baseline.",
+    "Review it with impl workspace st-20261129T205856-98d3 show, then run impl workspace st-20261129T205856-98d3 publish or discard."
+  ],
+  "fallbacks": [],
+  "started_at": "2026-11-29T17:58:56Z",
+  "ended_at": "2026-11-29T17:58:56Z",
+  "reason": "interrupted"
+}

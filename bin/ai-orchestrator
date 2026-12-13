@@ -1,0 +1,145 @@
+#!/bin/bash
+set -euo pipefail
+unset CDPATH
+
+PROG=ai-orchestrator
+BROWSER=0
+SERVER_PID=""
+FIFO_DIR=""
+URL_WAIT=30
+
+ai_home() {
+  local self=$1 target
+  while [ -L "$self" ]; do
+    target=$(readlink "$self")
+    case $target in
+      /*) self=$target ;;
+      *) self=$(dirname "$self")/$target ;;
+    esac
+  done
+  cd "$(dirname "$self")/.." && pwd -P
+}
+
+AI_HOME=$(ai_home "${BASH_SOURCE[0]}")
+APP_DIR="$AI_HOME/app"
+INSTALLED_APP="$HOME/Applications/ai-orchestrator.app"
+
+usage() {
+  cat <<'EOF'
+ai-orchestrator - open the ai-orchestrator desktop app
+
+Usage:
+  ai-orchestrator [--browser] [-h|--help]
+
+Options:
+  --browser    Start the server and open the UI in the default browser.
+  -h, --help   Show this help.
+EOF
+}
+
+usage_error() {
+  printf '%s: %s\n' "$PROG" "$*" >&2
+  printf "Run '%s --help' for usage.\n" "$PROG" >&2
+  exit 2
+}
+
+cleanup() {
+  if [ -n "$SERVER_PID" ]; then
+    kill -TERM "$SERVER_PID" 2>/dev/null || true
+  fi
+  if [ -n "$FIFO_DIR" ]; then
+    rm -rf "$FIFO_DIR"
+  fi
+}
+
+repo_bundle() {
+  local bundle
+  for bundle in "$APP_DIR"/release/mac*/ai-orchestrator.app; do
+    if [ -d "$bundle" ]; then
+      printf '%s\n' "$bundle"
+      return 0
+    fi
+  done
+  return 1
+}
+
+server_build_stale() {
+  local serve="$APP_DIR/dist/server/serve.js" dir
+  [ -f "$serve" ] || return 0
+  for dir in server web shared; do
+    [ -d "$APP_DIR/$dir" ] || continue
+    [ -z "$(find "$APP_DIR/$dir" -type f -newer "$serve" -print -quit)" ] || return 0
+  done
+  return 1
+}
+
+build_server() {
+  server_build_stale || return 0
+  printf '%s: building the app (dist is missing or older than the source)\n' "$PROG" >&2
+  npm --prefix "$APP_DIR" run build >&2 || { printf '%s: build failed\n' "$PROG" >&2; exit 1; }
+}
+
+no_url_note() {
+  if [ "$1" -ge "$URL_WAIT" ]; then
+    printf '%s: the server printed no URL within %s s, so no browser was opened\n' "$PROG" "$URL_WAIT" >&2
+  else
+    printf '%s: the server stopped before it printed its URL\n' "$PROG" >&2
+  fi
+}
+
+run_browser() {
+  local fifo line url start status=0
+  build_server
+  FIFO_DIR=$(mktemp -d)
+  fifo="$FIFO_DIR/out"
+  mkfifo "$fifo"
+  trap cleanup INT TERM EXIT
+  npm --prefix "$APP_DIR" run --silent serve >"$fifo" &
+  SERVER_PID=$!
+  exec 3<"$fifo"
+  start=$SECONDS
+  if ! IFS= read -r -t "$URL_WAIT" line <&3; then
+    no_url_note $((SECONDS - start))
+    return 1
+  fi
+  printf '%s\n' "$line"
+  case $line in
+    'ai-orchestrator: 'http://*) url=${line#'ai-orchestrator: '} ;;
+    *)
+      printf '%s: the first server line is not its URL, so no browser was opened\n' "$PROG" >&2
+      return 1
+      ;;
+  esac
+  open "$url"
+  cat <&3 || true
+  exec 3<&-
+  wait "$SERVER_PID" || status=$?
+  SERVER_PID=""
+  return "$status"
+}
+
+while [ $# -gt 0 ]; do
+  case $1 in
+    --browser)
+      BROWSER=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      usage_error "unknown option: $1"
+      ;;
+  esac
+done
+
+if [ "$BROWSER" = 1 ]; then
+  run_browser
+elif [ -d "$INSTALLED_APP" ]; then
+  exec open -a "$INSTALLED_APP"
+elif APP_BUNDLE=$(repo_bundle); then
+  exec open -a "$APP_BUNDLE"
+else
+  exec npm --prefix "$APP_DIR" run start
+fi

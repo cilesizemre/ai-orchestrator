@@ -1,0 +1,14 @@
+diff --git a/README b/README
+index b1b7161..a69c0fe 100644
+--- a/README
++++ b/README
+@@ -1 +1 @@
+-init
++child
+diff --git a/src/client.ts b/src/client.ts
+new file mode 100644
+index 0000000..ef84325
+--- /dev/null
++++ b/src/client.ts
+@@ -0,0 +1 @@
++export const client = 1

@@ -1,0 +1,140 @@
+{
+  "steps": [
+    { "expect": "prompt" },
+    {
+      "update": {
+        "_meta": { "claudeCode": { "toolName": "Read" } },
+        "toolCallId": "toolu_fake_read_1",
+        "sessionUpdate": "tool_call",
+        "name": "Read",
+        "rawInput": {},
+        "status": "pending",
+        "title": "Read File",
+        "kind": "read",
+        "content": [],
+        "locations": []
+      }
+    },
+    {
+      "update": {
+        "_meta": { "claudeCode": { "toolName": "Read" } },
+        "toolCallId": "toolu_fake_read_1",
+        "sessionUpdate": "tool_call_update",
+        "rawInput": { "file_path": "/tmp/acp-fixture/repo/README.md" },
+        "title": "Read README.md",
+        "locations": [{ "path": "/tmp/acp-fixture/repo/README.md", "line": 1 }]
+      }
+    },
+    {
+      "update": {
+        "_meta": { "claudeCode": { "toolName": "Read" } },
+        "toolCallId": "toolu_fake_read_1",
+        "sessionUpdate": "tool_call_update",
+        "status": "completed",
+        "rawOutput": "# Demo repo\n",
+        "content": [{ "type": "content", "content": { "type": "text", "text": "# Demo repo\n" } }]
+      }
+    },
+    {
+      "update": {
+        "_meta": { "claudeCode": { "toolName": "Read" } },
+        "toolCallId": "toolu_fake_read_2",
+        "sessionUpdate": "tool_call",
+        "name": "Read",
+        "rawInput": {},
+        "status": "pending",
+        "title": "Read File",
+        "kind": "read",
+        "content": [],
+        "locations": []
+      }
+    },
+    {
+      "update": {
+        "_meta": { "claudeCode": { "toolName": "Read" } },
+        "toolCallId": "toolu_fake_read_2",
+        "sessionUpdate": "tool_call_update",
+        "rawInput": { "file_path": "/tmp/acp-fixture/repo/package.json" },
+        "title": "Read package.json",
+        "locations": [{ "path": "/tmp/acp-fixture/repo/package.json", "line": 1 }]
+      }
+    },
+    {
+      "update": {
+        "_meta": { "claudeCode": { "toolName": "Read" } },
+        "toolCallId": "toolu_fake_read_2",
+        "sessionUpdate": "tool_call_update",
+        "status": "completed",
+        "rawOutput": "{\"name\":\"demo\"}\n",
+        "content": [{ "type": "content", "content": { "type": "text", "text": "{\"name\":\"demo\"}\n" } }]
+      }
+    },
+    {
+      "update": {
+        "_meta": { "claudeCode": { "toolName": "Bash" } },
+        "toolCallId": "toolu_fake_bash_1",
+        "sessionUpdate": "tool_call",
+        "name": "Bash",
+        "rawInput": {},
+        "status": "pending",
+        "title": "Terminal",
+        "kind": "execute",
+        "content": []
+      }
+    },
+    {
+      "update": {
+        "_meta": { "claudeCode": { "toolName": "Bash" } },
+        "toolCallId": "toolu_fake_bash_1",
+        "sessionUpdate": "tool_call_update",
+        "rawInput": { "command": "echo recorded", "description": "Print the word recorded" },
+        "title": "echo recorded",
+        "content": [{ "type": "content", "content": { "type": "text", "text": "Print the word recorded" } }]
+      }
+    },
+    {
+      "update": {
+        "_meta": {
+          "claudeCode": {
+            "toolName": "Bash",
+            "toolResponse": {
+              "stdout": "recorded",
+              "stderr": "",
+              "interrupted": false,
+              "isImage": false,
+              "noOutputExpected": false
+            }
+          }
+        },
+        "toolCallId": "toolu_fake_bash_1",
+        "sessionUpdate": "tool_call_update"
+      }
+    },
+    {
+      "update": {
+        "_meta": { "claudeCode": { "toolName": "Bash" } },
+        "toolCallId": "toolu_fake_bash_1",
+        "sessionUpdate": "tool_call_update",
+        "status": "completed",
+        "rawOutput": "recorded",
+        "content": [{ "type": "content", "content": { "type": "text", "text": "```console\nrecorded\n```" } }]
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": { "type": "text", "text": "Read two files and ran echo recorded." },
+        "messageId": "msg_fake_tools_1"
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "usage_update",
+        "used": 34897,
+        "size": 1000000,
+        "_meta": { "_claude/model": "claude-haiku-5-5" }
+      }
+    },
+    { "stop": "end_turn" }
+  ]
+}

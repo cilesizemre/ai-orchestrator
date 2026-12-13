@@ -1,0 +1,141 @@
+{
+  "steps": [
+    { "expect": "prompt" },
+    {
+      "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "call_12710489625152263823",
+        "name": "run_command",
+        "status": "in_progress",
+        "kind": "execute",
+        "title": "echo recorded",
+        "rawInput": {
+          "CommandLine": "echo recorded",
+          "WaitMsBeforeAsync": 5000,
+          "toolSummary": "Run echo recorded"
+        }
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "call_12710489625152263823",
+        "name": "run_command",
+        "status": "pending",
+        "kind": "execute",
+        "title": "echo recorded",
+        "rawInput": {
+          "CommandLine": "echo recorded",
+          "WaitMsBeforeAsync": 5000,
+          "toolSummary": "Run echo recorded"
+        }
+      }
+    },
+    {
+      "permission": {
+        "toolCall": {
+          "toolCallId": "call_12710489625152263823",
+          "name": "run_command",
+          "status": "pending",
+          "kind": "execute",
+          "title": "echo recorded",
+          "rawInput": {
+            "CommandLine": "echo recorded",
+            "WaitMsBeforeAsync": 5000,
+            "toolSummary": "Run echo recorded"
+          }
+        },
+        "options": [
+          { "optionId": "allow", "name": "Allow", "kind": "allow_once" },
+          { "optionId": "deny", "name": "Deny", "kind": "reject_once" }
+        ]
+      },
+      "then": {
+        "allow": [
+          {
+            "update": {
+              "sessionUpdate": "tool_call_update",
+              "toolCallId": "call_12710489625152263823",
+              "name": "run_command",
+              "status": "in_progress",
+              "kind": "execute",
+              "title": "echo recorded",
+              "rawInput": {
+                "CommandLine": "echo recorded",
+                "WaitMsBeforeAsync": 5000,
+                "toolSummary": "Run echo recorded"
+              }
+            }
+          },
+          {
+            "update": {
+              "sessionUpdate": "tool_call_update",
+              "toolCallId": "call_12710489625152263823",
+              "name": "run_command",
+              "status": "completed",
+              "kind": "execute",
+              "title": "echo recorded",
+              "rawInput": {
+                "CommandLine": "echo recorded",
+                "WaitMsBeforeAsync": 5000,
+                "toolSummary": "Run echo recorded"
+              },
+              "rawOutput": {
+                "output": "Command exited with code 0.\n\nCommand output:\nrecorded\n",
+                "exit_code": 0
+              },
+              "content": [
+                {
+                  "type": "content",
+                  "content": {
+                    "type": "text",
+                    "text": "Command exited with code 0.\n\nCommand output:\nrecorded\n"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "update": {
+              "sessionUpdate": "agent_message_chunk",
+              "content": { "type": "text", "text": "Command ran and printed recorded." }
+            }
+          }
+        ],
+        "deny": [
+          {
+            "update": {
+              "sessionUpdate": "tool_call_update",
+              "toolCallId": "call_12710489625152263823",
+              "name": "run_command",
+              "status": "failed",
+              "kind": "execute",
+              "title": "echo recorded",
+              "rawOutput": "Permission denied"
+            }
+          },
+          {
+            "update": {
+              "sessionUpdate": "agent_message_chunk",
+              "content": { "type": "text", "text": "Command was denied." }
+            }
+          }
+        ],
+        "cancelled": [
+          {
+            "update": {
+              "sessionUpdate": "tool_call_update",
+              "toolCallId": "call_12710489625152263823",
+              "name": "run_command",
+              "status": "failed",
+              "kind": "execute",
+              "title": "echo recorded",
+              "rawOutput": "Permission cancelled"
+            }
+          }
+        ]
+      }
+    },
+    { "stop": "end_turn" }
+  ]
+}

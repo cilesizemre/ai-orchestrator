@@ -1,0 +1,19 @@
+{"t":"2026-11-26T13:13:00Z","dir":"out","msg":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}}
+{"t":"2026-11-26T13:13:01Z","dir":"in","msg":{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{},"authMethods":[]}}}
+{"t":"2026-11-26T13:13:02Z","dir":"out","msg":{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/tmp/fixture-repo","mcpServers":[]}}}
+{"t":"2026-11-26T13:13:03Z","dir":"in","msg":{"jsonrpc":"2.0","id":2,"result":{"sessionId":"fixture-agy-session"}}}
+{"t":"2026-11-26T13:13:04Z","dir":"in","msg":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture-agy-session","update":{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"plan","description":"Show the plan"}]}}}}
+{"t":"2026-11-26T13:13:05Z","dir":"out","msg":{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"fixture-agy-session","prompt":[{"type":"text","text":"Describe the fixture."}]}}}
+{"t":"2026-11-26T13:13:06Z","dir":"in","msg":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture-agy-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"This is a small test project."}}}}}
+{"t":"2026-11-26T13:13:07Z","dir":"in","msg":{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn","usage":{"totalTokens":100}}}}
+{"t":"2026-11-26T13:13:08Z","dir":"out","msg":{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"fixture-agy-session","prompt":[{"type":"text","text":"Check the fixture files."}]}}}
+{"t":"2026-11-26T13:13:09Z","dir":"in","msg":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture-agy-session","update":{"sessionUpdate":"tool_call","toolCallId":"fixture-list","kind":"execute","title":"List files","status":"pending","rawInput":{"CommandLine":"ls"}}}}}
+{"t":"2026-11-26T13:13:10Z","dir":"in","msg":{"jsonrpc":"2.0","id":5,"method":"session/request_permission","params":{"sessionId":"fixture-agy-session","toolCall":{"toolCallId":"fixture-list","kind":"execute","title":"List files","status":"pending"},"options":[{"optionId":"allow","name":"Allow once","kind":"allow_once"}]}}}
+{"t":"2026-11-26T13:13:11Z","dir":"out","msg":{"jsonrpc":"2.0","id":5,"result":{"outcome":{"outcome":"selected","optionId":"allow"}}}}
+{"t":"2026-11-26T13:13:12Z","dir":"in","msg":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture-agy-session","update":{"sessionUpdate":"tool_call_update","toolCallId":"fixture-list","status":"completed"}}}}
+{"t":"2026-11-26T13:13:13Z","dir":"in","msg":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture-agy-session","update":{"sessionUpdate":"tool_call","toolCallId":"fixture-read","kind":"execute","title":"Read README","status":"pending","rawInput":{"CommandLine":"cat README.md"}}}}}
+{"t":"2026-11-26T13:13:14Z","dir":"in","msg":{"jsonrpc":"2.0","id":6,"method":"session/request_permission","params":{"sessionId":"fixture-agy-session","toolCall":{"toolCallId":"fixture-read","kind":"execute","title":"Read README","status":"pending"},"options":[{"optionId":"allow","name":"Allow once","kind":"allow_once"}]}}}
+{"t":"2026-11-26T13:13:15Z","dir":"out","msg":{"jsonrpc":"2.0","id":6,"result":{"outcome":{"outcome":"selected","optionId":"allow"}}}}
+{"t":"2026-11-26T13:13:16Z","dir":"in","msg":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture-agy-session","update":{"sessionUpdate":"tool_call_update","toolCallId":"fixture-read","status":"completed"}}}}
+{"t":"2026-11-26T13:13:17Z","dir":"in","msg":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture-agy-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"I checked both commands."}}}}}
+{"t":"2026-11-26T13:13:18Z","dir":"in","msg":{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn","usage":{"totalTokens":200}}}}

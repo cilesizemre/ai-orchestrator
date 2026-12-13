@@ -1,0 +1,3 @@
+{"event":"init","conversation_id":"00000000-0000-4000-8000-000000000005","init":{"model":"gemini-3.8-flash-low"}}
+{"event":"step_update","step_update":{"step_index":1,"state":"ERROR","tool_name":"write_file","tool_info":{"parameters":{"AbsolutePath":"/tmp/fixture/unapproved.txt"},"error":{"message":"permission check failed"}}}}
+{"event":"result","result":{"conversation_id":"00000000-0000-4000-8000-000000000005","status":"SUCCESS","response":"","duration_seconds":1,"usage":{},"denied_actions":[{"action":"write_file","display_name":"Edit"}]}}

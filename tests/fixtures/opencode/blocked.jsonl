@@ -1,0 +1,6 @@
+{"type":"step_start","part":{"type":"step-start"}}
+{"type":"tool_use","sessionID":"ses_fixture","part":{"tool":"bash","state":{"status":"error","input":{"command":"rm README"},"error":"Permission denied: shell"}}}
+{"type":"tool_use","sessionID":"ses_fixture","part":{"tool":"bash","state":{"status":"error","input":{"command":"touch /tmp/fixture-blocked.txt"},"error":"Permission denied: shell"}}}
+{"type":"tool_use","sessionID":"ses_fixture","part":{"tool":"write","state":{"status":"error","input":{"filePath":"/Users/example/fixture-blocked.txt"},"error":"Permission denied: external_directory"}}}
+{"type":"text","part":{"messageID":"msg_fixture","text":"Reported the blocked fixture actions."}}
+{"type":"step_finish","part":{"type":"step-finish","reason":"stop"}}

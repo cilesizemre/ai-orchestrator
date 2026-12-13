@@ -1,0 +1,14 @@
+diff --git a/.claude/notes.md b/.claude/notes.md
+new file mode 100644
+index 0000000..d97c5ea
+--- /dev/null
++++ b/.claude/notes.md
+@@ -0,0 +1 @@
++secret
+diff --git a/src/notes.ts b/src/notes.ts
+new file mode 100644
+index 0000000..52df1c5
+--- /dev/null
++++ b/src/notes.ts
+@@ -0,0 +1 @@
++export const notes = 1

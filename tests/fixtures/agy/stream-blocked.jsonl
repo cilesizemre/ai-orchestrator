@@ -1,0 +1,4 @@
+{"event":"init","conversation_id":"22222222-2222-4222-8222-222222222222","init":{"model":"gemini-3.8-flash-low"}}
+{"event":"step_update","step_update":{"step_index":1,"state":"ERROR","tool_name":"run_command","tool_info":{"parameters":{"CommandLine":"git add -A && git commit -m x"},"error":{"message":"permission check failed (Matches user-config deny rule)"}}}}
+{"event":"step_update","step_update":{"step_index":2,"state":"ERROR","tool_name":"invoke_subagent"}}
+{"event":"result","result":{"conversation_id":"22222222-2222-4222-8222-222222222222","status":"SUCCESS","response":"Reported blocked actions and left the fixture unchanged.","duration_seconds":1,"usage":{}}}

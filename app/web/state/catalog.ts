@@ -1,0 +1,67 @@
+import { useEffect, useState } from 'react';
+import type { Catalog } from '../../shared/catalog.js';
+
+let cachedCatalog: Catalog | null = null;
+let pendingCatalog: Promise<Catalog | null> | null = null;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isCatalog(value: unknown): value is Catalog {
+  return (
+    isRecord(value) &&
+    isRecord(value.coordinators) &&
+    isRecord(value.implementers) &&
+    isRecord(value.scores)
+  );
+}
+
+function fetchCatalog(): Promise<Catalog | null> {
+  if (cachedCatalog !== null) {
+    return Promise.resolve(cachedCatalog);
+  }
+  if (pendingCatalog === null) {
+    pendingCatalog = fetch('/api/catalog')
+      .then(async (res) => {
+        if (!res.ok) {
+          return null;
+        }
+        const parsed: unknown = await res.json();
+        if (!isCatalog(parsed)) {
+          return null;
+        }
+        cachedCatalog = parsed;
+        return parsed;
+      })
+      .catch(() => null);
+  }
+  return pendingCatalog;
+}
+
+export function resetCatalogCache(): void {
+  cachedCatalog = null;
+  pendingCatalog = null;
+}
+
+export function useCatalog(): Catalog | null {
+  const [catalog, setCatalog] = useState<Catalog | null>(cachedCatalog);
+
+  useEffect(() => {
+    if (cachedCatalog !== null) {
+      setCatalog(cachedCatalog);
+      return;
+    }
+    let active = true;
+    void fetchCatalog().then((loaded) => {
+      if (active && loaded !== null) {
+        setCatalog(loaded);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  return catalog;
+}

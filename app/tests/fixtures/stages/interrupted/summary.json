@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "stage_id": "st-20261129T205856-98d3",
+  "repo": "/tmp/fixture-state/st-20261129T205856-98d3/checkout",
+  "task": null,
+  "rounds": [
+    1
+  ],
+  "sessions": [],
+  "skipped": [],
+  "final_status": "failed",
+  "exit_code": 143,
+  "reason": "interrupted",
+  "disposition": null,
+  "published": false,
+  "resolved": null,
+  "updated_at": "2026-11-29T17:58:56Z"
+}

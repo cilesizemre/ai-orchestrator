@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "stage_id": "st-20261126T175337-afe8",
+  "repo": "/tmp/fixture-repo",
+  "rounds": [
+    1
+  ],
+  "sessions": [
+    {
+      "backend": "stub",
+      "session": "stub-session-1",
+      "est_go_usage_usd": 0.04
+    }
+  ],
+  "skipped": [],
+  "final_status": "ok",
+  "exit_code": 0,
+  "updated_at": "2026-11-26T14:53:38Z"
+}

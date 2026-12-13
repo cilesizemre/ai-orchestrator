@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "stage_id": "st-20261129T205853-50da",
+  "round": 1,
+  "backend": "stub",
+  "model": {
+    "requested": "x",
+    "resolved": "stub/x"
+  },
+  "effort": {
+    "requested": "high",
+    "applied": "high",
+    "limit": null,
+    "clamped": false,
+    "note": "stub effort high",
+    "kind": "known",
+    "fixed_allowed": false
+  },
+  "score": null,
+  "status": "ok",
+  "provider_status": "ok",
+  "disposition": "discarded",
+  "resolved": "workspace discard",
+  "child_exit": 0,
+  "models": "stub/model",
+  "session": "stub-session-1",
+  "resumed_session": null,
+  "cost": {},
+  "notes": [
+    "stub_note: ok",
+    "ERROR: could not publish the private workspace of round 1:",
+    "round workspace: the child changed protected agent config paths, so nothing was published: .claude/notes.md. Review them in the checkout. Copy what you want by hand, or discard the round.",
+    "The child's work is kept in /tmp/fixture-state/st-20261129T205853-50da/checkout; the round's starting copy is /tmp/fixture-state/st-20261129T205853-50da/round-1/baseline.",
+    "Review it with impl workspace st-20261129T205853-50da show, then run impl workspace st-20261129T205853-50da publish or discard."
+  ],
+  "fallbacks": [],
+  "started_at": "2026-11-29T17:58:53Z",
+  "ended_at": "2026-11-29T17:58:54Z",
+  "reason": null
+}

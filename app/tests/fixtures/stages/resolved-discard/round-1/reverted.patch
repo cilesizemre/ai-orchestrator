@@ -1,0 +1,14 @@
+diff --git a/README b/README
+index b1b7161..a69c0fe 100644
+--- a/README
++++ b/README
+@@ -1 +1 @@
+-init
++child
+diff --git a/src/config.ts b/src/config.ts
+new file mode 100644
+index 0000000..04fc0da
+--- /dev/null
++++ b/src/config.ts
+@@ -0,0 +1 @@
++export const readConfig = 1

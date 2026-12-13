@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "stage_id": "st-20261129T205847-fe39",
+  "repo": "/tmp/fixture-repo",
+  "task": null,
+  "rounds": [
+    1
+  ],
+  "sessions": [
+    {
+      "backend": "stub",
+      "session": "stub-session-1",
+      "est_go_usage_usd": null,
+      "est_go_usage_priced_usd": 0.03,
+      "est_go_usage_complete": false
+    }
+  ],
+  "skipped": [],
+  "final_status": "ok",
+  "exit_code": 0,
+  "reason": "ok",
+  "disposition": "published",
+  "published": true,
+  "resolved": null,
+  "updated_at": "2026-11-29T17:58:48Z"
+}

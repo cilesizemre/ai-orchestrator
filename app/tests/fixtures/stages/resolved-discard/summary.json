@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "stage_id": "st-20261129T205851-fae7",
+  "repo": "/tmp/fixture-repo",
+  "task": null,
+  "rounds": [
+    1
+  ],
+  "sessions": [
+    {
+      "backend": "stub",
+      "session": "stub-session-1"
+    }
+  ],
+  "skipped": [],
+  "final_status": "discarded",
+  "exit_code": 9,
+  "reason": "workspace_discarded",
+  "disposition": "discarded",
+  "published": false,
+  "resolved": "workspace discard",
+  "updated_at": "2026-11-29T17:58:53Z"
+}

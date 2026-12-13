@@ -1,0 +1,14 @@
+diff --git a/README b/README
+index b1b7161..519c15e 100644
+--- a/README
++++ b/README
+@@ -1 +1 @@
+-init
++updated
+diff --git a/src/greet.ts b/src/greet.ts
+new file mode 100644
+index 0000000..c80e0f6
+--- /dev/null
++++ b/src/greet.ts
+@@ -0,0 +1 @@
++export const greet = () => "hi"

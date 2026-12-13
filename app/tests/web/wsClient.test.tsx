@@ -1,0 +1,134 @@
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AppBanners, SESSION_EXPIRED_TEXT } from '../../web/layout/AppBanners.js';
+import { useAppStore } from '../../web/state/store.js';
+import { WsClient, type ConnectionState } from '../../web/state/wsClient.js';
+
+class FakeSocket extends EventTarget {
+  static readonly OPEN = 1;
+  static instances: FakeSocket[] = [];
+  readyState = 0;
+
+  constructor(readonly url: string) {
+    super();
+    FakeSocket.instances.push(this);
+  }
+
+  send(): void {}
+
+  close(): void {}
+
+  open(): void {
+    this.readyState = FakeSocket.OPEN;
+    this.dispatchEvent(new Event('open'));
+  }
+
+  serverClose(code: number): void {
+    this.readyState = 3;
+    const event = new Event('close') as Event & { code: number };
+    Object.defineProperty(event, 'code', { value: code });
+    this.dispatchEvent(event);
+  }
+}
+
+function latestSocket(): FakeSocket {
+  const socket = FakeSocket.instances.at(-1);
+  if (!socket) {
+    throw new Error('No socket was opened');
+  }
+  return socket;
+}
+
+describe('WsClient reconnects', () => {
+  let client: WsClient;
+  let states: ConnectionState[];
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeSocket.instances = [];
+    vi.stubGlobal('WebSocket', FakeSocket);
+    client = new WsClient();
+    states = [];
+    client.onState((state) => states.push(state));
+  });
+
+  afterEach(() => {
+    client.disconnect();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it('stops retrying and reports expired on close code 4401', () => {
+    client.connect();
+    latestSocket().serverClose(4401);
+    expect(client.getState()).toBe('expired');
+    vi.advanceTimersByTime(120_000);
+    expect(FakeSocket.instances).toHaveLength(1);
+    expect(states).toEqual(['connecting', 'expired']);
+  });
+
+  it('backs off from 1 s, doubling up to 30 s, and resets after a successful open', () => {
+    client.connect();
+    const delays: number[] = [];
+    for (let attempt = 0; attempt < 7; attempt += 1) {
+      const before = FakeSocket.instances.length;
+      latestSocket().serverClose(1006);
+      let waited = 0;
+      while (FakeSocket.instances.length === before) {
+        vi.advanceTimersByTime(500);
+        waited += 500;
+      }
+      delays.push(waited);
+    }
+    expect(delays).toEqual([1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000]);
+
+    latestSocket().open();
+    expect(client.getState()).toBe('connected');
+    const before = FakeSocket.instances.length;
+    latestSocket().serverClose(1006);
+    vi.advanceTimersByTime(999);
+    expect(FakeSocket.instances).toHaveLength(before);
+    vi.advanceTimersByTime(1);
+    expect(FakeSocket.instances).toHaveLength(before + 1);
+  });
+});
+
+describe('AppBanners', () => {
+  afterEach(() => {
+    cleanup();
+    window.localStorage.clear();
+    useAppStore.setState({ connection: 'connecting', settingsBackupPath: null });
+  });
+
+  it('tells the user how to recover when the session expired', () => {
+    useAppStore.setState({ connection: 'expired' });
+    render(<AppBanners />);
+    expect(screen.getByTestId('session-expired-banner').textContent).toBe(SESSION_EXPIRED_TEXT);
+  });
+
+  it('names the moved settings file and stays dismissed for that file', async () => {
+    const backup = '/data/settings.json.bad-123';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ theme: 'dark', corruptSettingsBackup: backup }))),
+    );
+    try {
+      await act(async () => {
+        await useAppStore.getState().loadSettings();
+      });
+      expect(useAppStore.getState().settings).toEqual({ theme: 'dark' });
+      render(<AppBanners />);
+      expect(screen.getByTestId('settings-backup-banner').textContent).toContain(backup);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+      expect(screen.queryByTestId('settings-backup-banner')).toBeNull();
+
+      await act(async () => {
+        await useAppStore.getState().loadSettings();
+      });
+      expect(screen.queryByTestId('settings-backup-banner')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

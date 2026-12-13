@@ -1,0 +1,1 @@
+{"type":"result","subtype":"error_during_execution","is_error":true,"duration_ms":1500,"duration_api_ms":1200,"num_turns":1,"result":"Insufficient Balance","session_id":"00000000-0000-4000-9000-000000000005","modelUsage":{"deepseek-flash[1m]":{"inputTokens":2000,"outputTokens":80,"cacheReadInputTokens":140}},"permission_denials":[],"api_error_status":402}

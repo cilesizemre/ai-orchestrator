@@ -1,0 +1,7 @@
+diff --git a/src/broken.ts b/src/broken.ts
+new file mode 100644
+index 0000000..57f89ed
+--- /dev/null
++++ b/src/broken.ts
+@@ -0,0 +1 @@
++broken

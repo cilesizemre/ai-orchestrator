@@ -1,0 +1,18 @@
+appId: com.cilesizemre.ai-orchestrator
+productName: ai-orchestrator
+directories:
+  output: release
+files:
+  - dist/**/*
+  - package.json
+asarUnpack:
+  - node_modules/@agentclientprotocol/codex-acp/**
+  - node_modules/@openai/**
+  - node_modules/@agentclientprotocol/sdk/**
+  - node_modules/diff/**
+  - node_modules/zod/**
+mac:
+  icon: build/icon.icns
+  target:
+    - dir
+  identity: '-'

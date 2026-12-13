@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "stage_id": "st-20261126T175339-0cab",
+  "repo": "/tmp/fixture-repo",
+  "rounds": [
+    1,
+    2
+  ],
+  "sessions": [
+    {
+      "backend": "stub1",
+      "session": "ses-q1"
+    },
+    {
+      "backend": "stub2",
+      "session": "ses-q2",
+      "tokens": "in 12000, out 850"
+    }
+  ],
+  "skipped": [],
+  "final_status": "ok",
+  "exit_code": 0,
+  "updated_at": "2026-11-26T14:53:40Z"
+}

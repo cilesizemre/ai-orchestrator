@@ -1,0 +1,10 @@
+.DS_Store
+.idea/
+.vscode/
+.claude/
+.codex/
+test-results/
+__pycache__/
+*.pyc
+.env
+.env.*

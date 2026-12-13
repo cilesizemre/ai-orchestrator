@@ -1,0 +1,156 @@
+@import "tailwindcss";
+@config "../tailwind.config.ts";
+
+:root {
+  color-scheme: dark;
+  --bg: #0d0f14;
+  --win: #12151c;
+  --panel: #161a23;
+  --panel2: #1c212c;
+  --line: #262c3a;
+  --line2: #323a4c;
+  --text: #e7e9ef;
+  --muted: #8a93a8;
+  --dim: #838da1;
+  --accent: #8aa4ff;
+  --focus-ring: #8aa4ff;
+  --ok: #4cc38a;
+  --warn: #e7b24a;
+  --err: #ef6b6b;
+  --claude: #e08a62;
+  --opencode: #4fbf98;
+  --agy: #6b9cff;
+  --deepseek: #a78bfa;
+  --codex: #62c8d1;
+  --claude-text: var(--claude);
+  --opencode-text: var(--opencode);
+  --agy-text: var(--agy);
+  --deepseek-text: var(--deepseek);
+  --codex-text: var(--codex);
+  --user: #c9cfdc;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f4f5f8;
+  --win: #ffffff;
+  --panel: #f7f8fb;
+  --panel2: #eceff5;
+  --line: #dce1ec;
+  --line2: #c9d1e0;
+  --text: #161a23;
+  --muted: #5a6378;
+  --dim: #626b80;
+  --accent: #3b63f6;
+  --focus-ring: #2849c9;
+  --ok: #259965;
+  --warn: #795200;
+  --err: #d64545;
+  --claude-text: #934224;
+  --opencode-text: #006047;
+  --agy-text: #2554a6;
+  --deepseek-text: #633bb2;
+  --codex-text: #00606c;
+  --user: #495266;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+:is(input, select, textarea, button, a[href], summary, [role="separator"], [data-permission-request-id]):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.sidebar-quota {
+  anchor-name: --sidebar-quota;
+}
+
+.quota-summary-trigger:has(+ .quota-details:popover-open) {
+  border-color: var(--line2);
+}
+
+.quota-details {
+  position: fixed;
+  position-anchor: --sidebar-quota;
+  inset: auto auto 3.5rem 0.75rem;
+  margin: 0;
+  width: min(23rem, calc(100dvw - 1.5rem));
+  max-height: calc(100dvh - 7rem);
+}
+
+.quota-details:popover-open {
+  display: flex;
+  flex-direction: column;
+}
+
+@supports (left: anchor(right)) {
+  .quota-details {
+    left: calc(anchor(right) + 0.375rem);
+    bottom: anchor(bottom);
+  }
+
+  @media (width <= 620px) {
+    .quota-details {
+      left: 0.75rem;
+      bottom: calc(anchor(top) + 0.375rem);
+      max-height: calc(100dvh - 9rem);
+    }
+  }
+}
+
+.quota-provider-heading {
+  list-style: none;
+}
+
+.quota-provider-heading::-webkit-details-marker {
+  display: none;
+}
+
+.quota-provider[open] > .quota-provider-heading {
+  background: var(--panel2);
+}
+
+.quota-provider-chevron {
+  flex: none;
+  width: 0.375rem;
+  height: 0.375rem;
+  margin-inline: 0.1875rem;
+  border-right: 1px solid var(--dim);
+  border-bottom: 1px solid var(--dim);
+  transform: rotate(-45deg);
+}
+
+.quota-provider[open] .quota-provider-chevron {
+  transform: translateY(-1px) rotate(45deg);
+}
+
+.quota-limit-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.6fr);
+  gap: 0.375rem;
+  align-items: baseline;
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+}

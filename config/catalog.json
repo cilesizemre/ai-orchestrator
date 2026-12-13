@@ -1,0 +1,194 @@
+{
+  "schema": 1,
+  "efforts": ["low", "medium", "high", "xhigh", "max"],
+  "coordinators": {
+    "claude": {
+      "default": "opus",
+      "defaultEffort": "high",
+      "defaultMode": "auto",
+      "modes": {
+        "auto": { "acp": "auto", "cli": "auto", "label": "Auto", "description": "Claude handles permission decisions" },
+        "accept-edits": { "acp": "acceptEdits", "cli": "acceptEdits", "label": "Accept edits", "description": "Automatically accept all file edits" },
+        "default": { "acp": "default", "cli": "manual", "label": "Manual", "description": "Always ask before making changes" },
+        "plan": { "acp": "plan", "cli": "plan", "label": "Plan", "description": "Create a plan before making changes" }
+      },
+      "passthrough": {
+        "flags": ["-c", "--continue", "-r", "--resume", "--fork-session", "-d", "--debug", "--verbose"],
+        "valueFlags": ["--resume", "--debug"],
+        "subcommands": [],
+        "refusedSubcommands": ["agents", "attach", "auth", "auto-mode", "doctor", "gateway", "help", "import", "install", "logs", "mcp", "plugin", "plugins", "purge", "remote-control", "respawn", "rm", "setup-token", "stop", "kill", "ultrareview", "update", "upgrade"],
+        "managed": {
+          "--model": "--coordinator-model",
+          "--fallback-model": "--coordinator-model",
+          "--effort": "--coordinator-effort",
+          "--permission-mode": "--coordinator-mode",
+          "--dangerously-skip-permissions": "--coordinator-mode",
+          "--allow-dangerously-skip-permissions": "--coordinator-mode"
+        }
+      },
+      "models": {
+        "opus": {
+          "id": "claude-opus-5-5",
+          "efforts": ["low", "medium", "high", "xhigh", "max"]
+        },
+        "fable": {
+          "id": "claude-fable-5-2",
+          "efforts": ["low", "medium", "high", "xhigh", "max"]
+        }
+      }
+    },
+    "codex": {
+      "default": "sol",
+      "defaultEffort": "high",
+      "defaultMode": "auto",
+      "modes": {
+        "auto": {
+          "acp": "agent",
+          "cli": "agent",
+          "label": "Auto review",
+          "description": "Edit workspace files; Codex automatically reviews requests for broader access."
+        },
+        "accept-edits": {
+          "acp": "workspace-write",
+          "cli": "workspace-write",
+          "label": "Workspace access",
+          "description": "Edit workspace files; ask before writing outside the workspace or accessing the network."
+        },
+        "default": {
+          "acp": "read-only",
+          "cli": "read-only",
+          "label": "Read-only with approvals",
+          "description": "Read files; ask before edits, commands requiring writes, or network access."
+        }
+      },
+      "passthrough": {
+        "flags": ["--last", "--no-alt-screen", "-i", "--image"],
+        "valueFlags": ["--image"],
+        "subcommands": ["resume", "fork"],
+        "refusedSubcommands": ["agents", "exec", "e", "review", "login", "logout", "mcp", "plugin", "app-server", "remote-control", "app", "completion", "update", "doctor", "sandbox", "debug", "apply", "a", "queue", "archive", "delete", "migrate-rollouts", "migrate-nfs-db", "unarchive", "cloud", "cloud-tasks", "exec-server", "execpolicy", "features", "responses-api-proxy", "help"],
+        "managed": {
+          "-m": "--coordinator-model",
+          "--model": "--coordinator-model",
+          "--oss": "--coordinator-model",
+          "--local-provider": "--coordinator-model",
+          "-c": "--coordinator-model, --coordinator-effort or --coordinator-mode",
+          "--config": "--coordinator-model, --coordinator-effort or --coordinator-mode",
+          "-p": "--coordinator-model, --coordinator-effort or --coordinator-mode",
+          "--profile": "--coordinator-model, --coordinator-effort or --coordinator-mode",
+          "-s": "--coordinator-mode",
+          "--sandbox": "--coordinator-mode",
+          "-a": "--coordinator-mode",
+          "--ask-for-approval": "--coordinator-mode",
+          "--approve-for-me": "--coordinator-mode",
+          "--not-so-yolo": "--coordinator-mode",
+          "--yolo": "--coordinator-mode",
+          "--full-auto": "--coordinator-mode",
+          "--dangerously-bypass-approvals-and-sandbox": "--coordinator-mode",
+          "-P": "--coordinator-mode",
+          "--permission-profile": "--coordinator-mode"
+        }
+      },
+      "models": {
+        "sol": {
+          "id": "gpt-6.2-sol",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "astra": {
+          "id": "gpt-6.2-astra",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        }
+      }
+    },
+    "agy": {
+      "default": "neon",
+      "defaultEffort": "high",
+      "defaultMode": "auto",
+      "modes": {
+        "auto": { "acp": "auto", "cli": "auto", "label": "Auto", "description": "Approve edits and safe commands; ask before irreversible actions." },
+        "accept-edits": { "acp": "accept-edits", "cli": "accept-edits", "label": "Accept edits", "description": "Approve file edits in the workspace without asking." },
+        "default": { "acp": "default", "cli": null, "label": "Default", "description": "Ask before edits and commands, per your permission settings." },
+        "plan": { "acp": "plan", "cli": "plan", "label": "Plan", "description": "Plan carefully before executing a task." }
+      },
+      "passthrough": {
+        "flags": ["-c", "--continue", "-r", "--resume", "--conversation", "-i", "--prompt-interactive"],
+        "valueFlags": ["--resume", "--conversation", "--prompt-interactive"],
+        "subcommands": [],
+        "refusedSubcommands": ["acp", "agent", "agents", "changelog", "conversations", "help", "install", "mcp", "mic-serve", "models", "plugin", "plugins", "remote-control", "update"],
+        "managed": {
+          "--model": "--coordinator-model",
+          "--effort": "--coordinator-effort",
+          "--mode": "--coordinator-mode",
+          "--dangerously-skip-permissions": "--coordinator-mode"
+        }
+      },
+      "models": {
+        "neon": {
+          "id": "gemini-4-neon",
+          "efforts": ["low", "medium", "high", "xhigh"]
+        },
+        "carbon": {
+          "id": "gemini-4-carbon",
+          "efforts": ["low", "medium", "high"]
+        }
+      }
+    }
+  },
+  "implementers": {
+    "codex": {
+      "models": {
+        "sol": {
+          "id": "gpt-6.2-sol"
+        },
+        "astra": {
+          "id": "gpt-6.2-astra"
+        }
+      }
+    },
+    "opencode": {
+      "models": {
+        "light": { "id": "minimax-m3" },
+        "mid": { "id": "glm-5.3" },
+        "strong": { "id": "qwen3.8-max" },
+        "max": { "id": "kimi-k3", "fixedEffort": "max" }
+      }
+    },
+    "agy": {
+      "models": {
+        "neon": { "id": "gemini-4-neon" },
+        "hydrogen": { "id": "gemini-4-hydrogen" },
+        "carbon": { "id": "gemini-4-carbon" },
+        "argon": { "id": "gemini-4-argon" },
+        "flash": { "id": "gemini-3.8-flash" },
+        "opus": { "id": "claude-opus-5-5" },
+        "sonnet": { "id": "claude-sonnet-5-5" },
+        "gpt-oss": { "id": "gpt-oss-120b" }
+      }
+    },
+    "claude": {
+      "models": {
+        "opus": { "id": "claude-opus-5-5" },
+        "sonnet": { "id": "claude-sonnet-5-5" },
+        "haiku": { "id": "claude-haiku-5-5" },
+        "fable": { "id": "claude-fable-5-2" }
+      }
+    },
+    "deepseek": {
+      "models": {
+        "pro": { "id": "deepseek-v4-pro[1m]" },
+        "flash": { "id": "deepseek-flash[1m]" }
+      }
+    }
+  }
+}

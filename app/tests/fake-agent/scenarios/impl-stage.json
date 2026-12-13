@@ -1,0 +1,83 @@
+{
+  "steps": [
+    { "expect": "prompt" },
+    {
+      "update": {
+        "_meta": { "claudeCode": { "toolName": "Bash" } },
+        "toolCallId": "toolu_fake_impl_stage_1",
+        "sessionUpdate": "tool_call",
+        "name": "Bash",
+        "rawInput": {},
+        "status": "pending",
+        "title": "Terminal",
+        "kind": "execute",
+        "content": []
+      }
+    },
+    {
+      "update": {
+        "_meta": { "claudeCode": { "toolName": "Bash" } },
+        "toolCallId": "toolu_fake_impl_stage_1",
+        "sessionUpdate": "tool_call_update",
+        "rawInput": {
+          "command": "impl run /tmp/p.md --pick opencode:mid:high",
+          "description": "Delegate implementation stage"
+        },
+        "title": "impl run /tmp/p.md --pick opencode:mid:high",
+        "content": [{ "type": "content", "content": { "type": "text", "text": "Delegate implementation stage" } }]
+      }
+    },
+    {
+      "update": {
+        "_meta": {
+          "claudeCode": {
+            "toolName": "Bash",
+            "toolResponse": {
+              "stdout": "stage_id: st-20261126T100000-abcd\nbackend: opencode\nmodel: glm-5.3\neffort: high\nstatus: ok\n",
+              "stderr": "",
+              "interrupted": false,
+              "isImage": false,
+              "noOutputExpected": false
+            }
+          }
+        },
+        "toolCallId": "toolu_fake_impl_stage_1",
+        "sessionUpdate": "tool_call_update"
+      }
+    },
+    {
+      "update": {
+        "_meta": { "claudeCode": { "toolName": "Bash" } },
+        "toolCallId": "toolu_fake_impl_stage_1",
+        "sessionUpdate": "tool_call_update",
+        "status": "completed",
+        "rawOutput": "stage_id: st-20261126T100000-abcd\nbackend: opencode\nmodel: glm-5.3\neffort: high\nstatus: ok\n",
+        "content": [
+          {
+            "type": "content",
+            "content": {
+              "type": "text",
+              "text": "```console\nstage_id: st-20261126T100000-abcd\nbackend: opencode\nmodel: glm-5.3\neffort: high\nstatus: ok\n```"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": { "type": "text", "text": "Stage st-20261126T100000-abcd finished on opencode." },
+        "messageId": "msg_fake_impl_1"
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "usage_update",
+        "used": 35100,
+        "size": 1000000,
+        "_meta": { "_claude/model": "claude-opus-5-5" }
+      }
+    },
+    { "stop": "end_turn" }
+  ]
+}

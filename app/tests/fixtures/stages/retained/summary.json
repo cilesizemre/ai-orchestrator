@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "stage_id": "st-20261129T205849-f9c3",
+  "repo": "/tmp/fixture-repo",
+  "task": null,
+  "rounds": [
+    1
+  ],
+  "sessions": [
+    {
+      "backend": "stub",
+      "session": "stub-session-1"
+    }
+  ],
+  "skipped": [],
+  "final_status": "ok",
+  "exit_code": 9,
+  "reason": "workspace_kept",
+  "disposition": "retained",
+  "resolved": null,
+  "updated_at": "2026-11-29T17:58:50Z"
+}

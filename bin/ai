@@ -1,0 +1,1032 @@
+#!/bin/bash
+set -euo pipefail
+unset CDPATH
+
+PROG=ai
+COORDINATORS=""
+BACKENDS=""
+COORDINATOR=""
+COORD_SUBSCRIPTION=""
+IMPLEMENTOR=""
+IMPLEMENTOR_FLAG=--implementor
+COORD_MODEL=""
+COORD_EFFORT=""
+COORD_MODE=""
+CHAIN=""
+LIMITS=""
+NAMED_ROUTES=""
+ROUTE_ACCOUNTS=()
+ARGS=()
+ARGV=()
+DRY_RUN=0
+DRY_JSON=0
+PLAN_UNSET=()
+PLAN_FILE=""
+PLAN_FILE_CONTENT=""
+PROFILE_NAME=""
+PROFILE_REPO=""
+PROFILES_FILE=""
+PROFILE_TOP=""
+IGNORED=()
+WARNINGS=()
+PROFILE_KEYS="coordinator implementor coordinator_model coordinator_effort coordinator_mode coordinator_subscription"
+# shellcheck disable=SC2034
+SRC_COORDINATOR="" SRC_IMPLEMENTOR="" SRC_COORD_MODEL="" SRC_COORD_EFFORT="" SRC_COORD_MODE="" SRC_COORD_SUBSCRIPTION=""
+EXPORTS=( AI_COORDINATOR AI_COORDINATOR_MODEL AI_COORDINATOR_EFFORT AI_IMPL_CHAIN AI_IMPL_LIMITS )
+
+ai_home() {
+  local self=$1 target
+  while [ -L "$self" ]; do
+    target=$(readlink "$self")
+    case $target in
+      /*) self=$target ;;
+      *) self=$(dirname "$self")/$target ;;
+    esac
+  done
+  cd "$(dirname "$self")/.." && pwd -P
+}
+
+AI_HOME=$(ai_home "${BASH_SOURCE[0]}")
+IMPL_BIN="$AI_HOME/bin/impl"
+AGY_SETTINGS="$HOME/.local/state/ai-impl/agy-coordinator-settings.json"
+# shellcheck source=/dev/null
+. "$AI_HOME/lib/catalog.sh"
+# shellcheck source=/dev/null
+. "$AI_HOME/lib/limits.sh"
+# shellcheck source=/dev/null
+. "$AI_HOME/lib/routes.sh"
+# shellcheck source=/dev/null
+. "$AI_HOME/lib/subscription-routes.sh"
+
+die() { local code=$1; shift; printf '%s: %s\n' "$PROG" "$*" >&2; exit "$code"; }
+
+usage_model_lines() {
+  # shellcheck disable=SC2016
+  catalog_value '
+    .coordinators | del(.claude) | to_entries
+    | map({
+        label: "\(.key):",
+        val: (.value.default as $d
+          | .value.models | keys_unsorted
+          | map(if . == $d then "\(.) (default)" else . end)
+          | join(", "))
+      })
+    | (map(.label | length) | max // 0) as $w
+    | .[] | "                           \(.label)\(" " * ($w - (.label | length) + 1))\(.val)"'
+}
+
+usage_default_effort() {
+  catalog_value '[.coordinators | del(.claude) | .[].defaultEffort] | unique | join("/")'
+}
+
+usage_effort_lines() {
+  # shellcheck disable=SC2016
+  catalog_value '
+    [ .coordinators | del(.claude) | to_entries[] | .value.models | to_entries[]
+      | { name: .key, eff: (.value.efforts | join(", ")) } ]
+    | reduce .[] as $x ([];
+        ([ .[].eff ] | index($x.eff)) as $i
+        | if $i != null then .[$i].names += [$x.name]
+          else . + [{ eff: $x.eff, names: [$x.name] }] end)
+    | map({ label: "\(.names | join(", ")):", val: .eff })
+    | (map(.label | length) | max // 0) as $w
+    | .[] | "                           \(.label)\(" " * ($w - (.label | length) + 1))\(.val)"'
+}
+
+usage_default_mode() {
+  catalog_value '[.coordinators | del(.claude) | .[].defaultMode] | unique | join("/")'
+}
+
+usage_mode_lines() {
+  # shellcheck disable=SC2016
+  catalog_value '
+    .coordinators | del(.claude) | to_entries
+    | map({
+        label: "\(.key):",
+        val: (.value.defaultMode as $d
+          | .value.modes | keys_unsorted
+          | map(if . == $d then "\(.) (default)" else . end)
+          | join(", "))
+      })
+    | (map(.label | length) | max // 0) as $w
+    | .[] | "                           \(.label)\(" " * ($w - (.label | length) + 1))\(.val)"'
+}
+
+usage() {
+  local model_lines default_eff effort_lines default_md mode_lines
+  model_lines=$(usage_model_lines)
+  default_eff=$(usage_default_effort)
+  effort_lines=$(usage_effort_lines)
+  default_md=$(usage_default_mode)
+  mode_lines=$(usage_mode_lines)
+  cat <<EOF
+ai - start a coordinator session with an implementer chain
+
+Usage:
+  ai [--profile NAME] [--coordinator C] [--implementor LIST] [options] [--dry-run [--json]] [-- ARGS...]
+  ai --list-profiles --json  list named profiles
+  ai | ai -h | ai --help     show this help
+
+Options:
+  --coordinator          Who plans and reviews: $(comma_list "$COORDINATORS").
+  --coordinator-subscription ID
+                         Use a named account for the selected coordinator.
+                         Antigravity coordinator profiles use the current native login.
+  --implementor          Who writes the code (also --implementer): $(comma_list "$BACKENDS").
+                         Comma separated, in order of preference.
+                         Add @ID to select a named account from desktop Settings.
+                         Add :EFFORT (low, medium, high, xhigh, max) to cap a backend.
+                         Add +fixed to also run models whose effort cannot be checked.
+                         Examples: codex:high,agy:high or opencode@go:high+fixed
+  --coordinator-model    Coordinator model.
+$model_lines
+  --coordinator-effort   Coordinator effort. Default: $default_eff.
+$effort_lines
+  --coordinator-mode     Coordinator permission mode. Default: $default_md.
+$mode_lines
+  --profile              Use a named profile from the profiles file.
+  --dry-run              Print the environment and the command, do not run or write files.
+  --json                 With --dry-run: print the same plan as one JSON object.
+  --                     The rest goes to the coordinator CLI.
+                         Only prompt words, session resume and a few safe flags pass.
+                         Set model, effort and mode with the options above.
+
+Implementers:
+  opencode   OpenCode Go plan
+  agy        Gemini through Antigravity
+  deepseek   DeepSeek API, paid per token
+  codex      Codex through your existing ChatGPT login
+
+Chain and picks:
+  The chain says which backends or named accounts may run and their effort caps.
+  The picks give the order for one stage.
+  A pick outside the chain exits 8.
+    ai --coordinator codex --implementor codex:high,opencode
+    impl run p.md --pick codex:sol:high --pick opencode:mid:high
+    impl resume <stage> fb.md --pick codex:sol:high --pick opencode:mid:high
+    ai --coordinator codex --coordinator-subscription codex --implementor opencode@go:high
+    impl run p.md --pick opencode@go:mid:high
+
+Profiles:
+  ~/.config/ai-impl/profiles.json holds defaults per repo and named profiles.
+  Set AI_PROFILES_FILE to use another file.
+  Keys: coordinator, implementor, coordinator_model, coordinator_effort, coordinator_mode,
+        coordinator_subscription.
+  A repo entry applies when its path is the repo top level or a parent of it.
+  The longest path wins.
+  Order: flag, then --profile NAME, then the repo entry, then the default.
+  The file must be yours, not a symlink, and not group or world writable.
+  It must also be a regular file outside any git repo.
+  Bare ai prints this help. Run ai -- to start with profile values only.
+    {"schema":1,"repos":{"/Users/me/src/app":{"coordinator":"codex","implementor":"opencode:high,agy"}},
+     "profiles":{"cheap":{"implementor":"opencode"}}}
+
+Environment:
+  AI_DRY_RUN=1   Same as --dry-run.
+  Exports AI_COORDINATOR, AI_COORDINATOR_MODEL, AI_COORDINATOR_EFFORT,
+  AI_IMPL_CHAIN and AI_IMPL_LIMITS for impl. Named implementer chains also export
+  AI_IMPL_ROUTES_JSON. A selected coordinator account exports AI_COORDINATOR_SUBSCRIPTION_ID.
+
+Examples:
+  ai --coordinator codex --implementor codex,agy --coordinator-model astra
+  ai --coordinator codex --implementor opencode:high+fixed,agy:high
+  ai --coordinator agy --implementor codex,opencode --coordinator-model carbon -- -p "fix the tests"
+EOF
+}
+
+usage_error() {
+  printf 'ai: %s\n' "$*" >&2
+  printf "Run 'ai --help' for usage.\n" >&2
+  exit 2
+}
+
+is_one_of() {
+  case " $2 " in *" $1 "*) return 0 ;; esac
+  return 1
+}
+
+set_option() {
+  [ -n "$2" ] || usage_error "$1 needs a value"
+  case $1 in
+    --coordinator) COORDINATOR=$2; mark_source COORDINATOR flag ;;
+    --coordinator-subscription) COORD_SUBSCRIPTION=$2; mark_source COORD_SUBSCRIPTION flag ;;
+    --implementor|--implementer) IMPLEMENTOR=$2 IMPLEMENTOR_FLAG=$1; mark_source IMPLEMENTOR flag ;;
+    --coordinator-model) COORD_MODEL=$2; mark_source COORD_MODEL flag ;;
+    --coordinator-effort) COORD_EFFORT=$2; mark_source COORD_EFFORT flag ;;
+    --coordinator-mode) COORD_MODE=$2; mark_source COORD_MODE flag ;;
+    --profile) PROFILE_NAME=$2 ;;
+  esac
+}
+
+mark_source() { printf -v "SRC_$1" '%s' "$2"; }
+
+parse_args() {
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --coordinator|--coordinator-subscription|--implementor|--implementer|--coordinator-model|--coordinator-effort|--coordinator-mode|--profile)
+        [ $# -ge 2 ] || usage_error "$1 needs a value"
+        set_option "$1" "$2"
+        shift 2 ;;
+      --coordinator=*|--coordinator-subscription=*|--implementor=*|--implementer=*|--coordinator-model=*|--coordinator-effort=*|--coordinator-mode=*|--profile=*)
+        set_option "${1%%=*}" "${1#*=}"
+        shift ;;
+      --dry-run) DRY_RUN=1; shift ;;
+      --json) DRY_JSON=1; shift ;;
+      -h|--help) usage; exit 0 ;;
+      --) shift; break ;;
+      -*) usage_error "unknown option: $1" ;;
+      *) usage_error "put coordinator arguments after --: $1" ;;
+    esac
+  done
+  ARGS=("$@")
+  if [ "${AI_DRY_RUN:-}" = 1 ]; then DRY_RUN=1; fi
+  [ "$DRY_JSON" = 0 ] || [ "$DRY_RUN" = 1 ] || usage_error "--json needs --dry-run"
+}
+
+profile_var() {
+  case $1 in
+    coordinator) echo COORDINATOR ;;
+    coordinator_subscription) echo COORD_SUBSCRIPTION ;;
+    implementor) echo IMPLEMENTOR ;;
+    coordinator_model) echo COORD_MODEL ;;
+    coordinator_effort) echo COORD_EFFORT ;;
+    coordinator_mode) echo COORD_MODE ;;
+  esac
+}
+
+value_source() {
+  local src
+  src=SRC_$(profile_var "$1")
+  printf '%s\n' "${!src}"
+}
+
+bad_value() {
+  local key=$1 var where
+  var=$(profile_var "$key")
+  case $(value_source "$key") in
+    "repo profile") where="repo \"$PROFILE_REPO\"" ;;
+    "named profile") where="profile \"$PROFILE_NAME\"" ;;
+    *) usage_error "$2" ;;
+  esac
+  die 2 "$PROFILES_FILE: bad value: $where, key $key, value \"${!var}\": $2"
+}
+
+inside_git() {
+  local out
+  command -v git >/dev/null 2>&1 || return 1
+  out=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_CEILING_DIRECTORIES GIT_DISCOVERY_ACROSS_FILESYSTEM=1 \
+    git -C "$1" rev-parse --is-inside-work-tree --is-inside-git-dir 2>/dev/null) || return 1
+  case $out in *true*) return 0 ;; esac
+  return 1
+}
+
+canonical_dir() { (cd "$1" 2>/dev/null && /bin/pwd -P); }
+
+repo_top() {
+  local top=""
+  if command -v git >/dev/null 2>&1; then top=$(git rev-parse --show-toplevel 2>/dev/null) || top=""; fi
+  canonical_dir "${top:-.}"
+}
+
+canonical_keys_json() {
+  local keys key canon pairs=()
+  keys=$(jq -r 'if type == "object" and (.repos | type) == "object" then .repos | keys[] else empty end' "$1" 2>/dev/null) || keys=""
+  while IFS= read -r key; do
+    case $key in /*) ;; *) continue ;; esac
+    canon=$(canonical_dir "$key") || continue
+    pairs+=( "$key" "$canon" )
+  done <<< "$keys"
+  json_list ${pairs[@]+"${pairs[@]}"} | jq -c '[range(0; length; 2) as $i | {(.[$i]): .[$i + 1]}] | add // {}'
+}
+
+group_or_world_writable() {
+  [ -n "$(find "$1" -prune \( -perm -020 -o -perm -002 \) 2>/dev/null)" ]
+}
+
+check_profiles_file() {
+  local f=$1
+  [ ! -L "$f" ] || die 2 "profiles file is a symlink, refusing it: $f"
+  [ -f "$f" ] || die 2 "profiles file is not a regular file: $f"
+  [ -r "$f" ] || die 2 "profiles file is not readable: $f"
+  [ -O "$f" ] || die 2 "profiles file is not owned by you, refusing it: $f"
+  if group_or_world_writable "$f"; then die 2 "profiles file is group or world writable, refusing it: $f (run chmod go-w on it)"; fi
+  if inside_git "$(dirname "$f")"; then die 2 "profiles file is inside a git repository, refusing it: $f"; fi
+}
+
+profiles_path() {
+  local profile_file=${AI_PROFILES_FILE:-$HOME/.config/ai-impl/profiles.json}
+  case $profile_file in /*) ;; *) profile_file=$PWD/$profile_file ;; esac
+  printf -v "$1" '%s' "$profile_file"
+}
+
+check_profiles_json() {
+  local f=$1 jq_bin=$2
+  check_profiles_file "$f"
+  "$jq_bin" -e -n '[inputs] | length == 1' "$f" >/dev/null 2>&1 || die 2 "profiles file is not valid JSON: $f"
+}
+
+# shellcheck disable=SC2016
+PROFILES_VALIDATION_JQ='
+def allowed: ["coordinator", "implementor", "coordinator_model", "coordinator_effort", "coordinator_mode", "coordinator_subscription"];
+def clean: type == "string" and length > 0 and (explode | all(. > 31 and . != 127));
+def place($section; $key): (if $section == "repos" then "repo " else "profile " end) + ($key | tojson);
+def entry_problems($section):
+  (.[$section] // {}) as $entries
+  | if ($entries | type) != "object" then "\($section) must be an object"
+    else $entries | to_entries[] | .key as $k | .value as $v
+      | if ($k | clean | not) then "bad \($section) name: \($k | tojson)"
+        elif $section == "repos" and ($k | startswith("/") | not) then "repo path is not absolute: \($k | tojson)"
+        elif ($v | type) != "object" then "\(place($section; $k)) must be an object"
+        else $v | to_entries[] | .key as $key | .value as $val
+          | if (allowed | index($key)) == null then "unknown key: \(place($section; $k)), key \($key | tojson), value \($val | tojson)"
+            elif ($val | clean | not) then "bad value: \(place($section; $k)), key \($key), value \($val | tojson): must be a non-empty string"
+            else empty end
+        end
+    end;
+def problems:
+  if type != "object" then "the top level must be an object"
+  elif .schema != 1 then "schema must be 1"
+  else ((keys - ["schema", "repos", "profiles"])[] | "unknown key: \(tojson)"), entry_problems("repos"), entry_problems("profiles")
+  end;
+def validated(output):
+  ([problems] | first) as $problem
+  | if $problem != null then "error\t\($file): \($problem)" else output end;
+'
+
+# shellcheck disable=SC2016
+PROFILE_VALUES_JQ='
+def canon: ($canon[.] // .) | rtrimstr("/");
+def matches($top):
+  (.repos // {}) | keys | map(select(canon as $p | $top == $p or ($top | startswith($p + "/"))));
+def emit($layer; $entry): $entry | to_entries[] | ["value", $layer, .key, .value] | join("\t");
+validated(
+    (if $name == "" then empty
+     elif ((.profiles // {}) | has($name)) then emit("named profile"; .profiles[$name])
+     else "error\tunknown profile: \($name) (not in \($file))" end),
+    ((matches($top) | max_by(canon | length)) as $repo
+     | if $repo == null then empty else (["repo", $repo] | join("\t")), emit("repo profile"; .repos[$repo]) end)
+  )'
+
+layer_label() {
+  case $1 in
+    named) echo "named profile" ;;
+    repo) echo "repo profile" ;;
+  esac
+}
+
+layer_tag() {
+  case $1 in
+    "named profile") echo named ;;
+    "repo profile") echo repo ;;
+  esac
+}
+
+clear_layers() {
+  local tag key
+  for tag in named repo; do
+    for key in $PROFILE_KEYS; do printf -v "LAYER_${tag}_$key" '%s' ''; done
+  done
+}
+
+layer_value() {
+  local var="LAYER_$1_$2"
+  printf '%s\n' "${!var}"
+}
+
+apply_layer_value() {
+  local tag=$1 key=$2 value var
+  value=$(layer_value "$tag" "$key")
+  var=$(profile_var "$key")
+  [ -n "$value" ] && [ -z "${!var}" ] || return 0
+  printf -v "$var" '%s' "$value"
+  mark_source "$var" "$(layer_label "$tag")"
+  [ "$key" != implementor ] || IMPLEMENTOR_FLAG=implementor
+}
+
+layer_is_for_other_coordinator() {
+  local coord
+  coord=$(layer_value "$1" coordinator)
+  [ -n "$coord" ] && [ "$coord" != "$COORDINATOR" ]
+}
+
+ignore_layer_value() {
+  local tag=$1 key=$2 value var
+  value=$(layer_value "$tag" "$key")
+  var=$(profile_var "$key")
+  [ -n "$value" ] && [ -z "${!var}" ] || return 0
+  IGNORED+=( "$key"$'\t'"$value"$'\t'"$(layer_label "$tag")"$'\t'"$(layer_value "$tag" coordinator)" )
+}
+
+apply_profiles() {
+  local key tag
+  for key in coordinator implementor; do
+    for tag in named repo; do apply_layer_value "$tag" "$key"; done
+  done
+  for key in coordinator_model coordinator_effort coordinator_mode coordinator_subscription; do
+    for tag in named repo; do
+      if layer_is_for_other_coordinator "$tag"; then ignore_layer_value "$tag" "$key"; else apply_layer_value "$tag" "$key"; fi
+    done
+  done
+}
+
+read_profile_lines() {
+  local line kind rest layer key
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    kind=${line%%$'\t'*} rest=${line#*$'\t'}
+    case $kind in
+      error) die 2 "$rest" ;;
+      repo) PROFILE_REPO=$rest ;;
+      value)
+        layer=${rest%%$'\t'*} rest=${rest#*$'\t'}
+        key=${rest%%$'\t'*}
+        printf -v "LAYER_$(layer_tag "$layer")_$key" '%s' "${rest#*$'\t'}"
+        ;;
+    esac
+  done <<< "$1"
+}
+
+load_profiles() {
+  local f out jq_bin
+  profiles_path f
+  if [ ! -e "$f" ] && [ ! -L "$f" ]; then
+    [ -z "$PROFILE_NAME" ] || die 2 "unknown profile: $PROFILE_NAME (no profiles file at $f)"
+    return 0
+  fi
+  jq_bin=$(catalog_jq) || die 2 "jq not found (brew install jq)"
+  check_profiles_json "$f" "$jq_bin"
+  PROFILES_FILE=$f
+  PROFILE_TOP=$(repo_top)
+  out=$("$jq_bin" -r --arg file "$f" --arg top "$PROFILE_TOP" --arg name "$PROFILE_NAME" \
+    --argjson canon "$(canonical_keys_json "$f")" "$PROFILES_VALIDATION_JQ$PROFILE_VALUES_JQ" "$f") ||
+    die 2 "cannot read profiles file: $f"
+  clear_layers
+  read_profile_lines "$out"
+  apply_profiles
+}
+
+list_profiles() {
+  local f out jq_bin
+  profiles_path f
+  if [ ! -e "$f" ] && [ ! -L "$f" ]; then
+    printf '%s\n' '{"schema":1,"names":[]}'
+    return 0
+  fi
+  jq_bin=$(catalog_jq) || die 2 "jq not found (brew install jq)"
+  check_profiles_json "$f" "$jq_bin"
+  out=$("$jq_bin" -r --arg file "$f" \
+    "$PROFILES_VALIDATION_JQ"'validated({schema: 1, names: ((.profiles // {}) | keys)} | tojson)' "$f") ||
+    die 2 "cannot read profiles file: $f"
+  case $out in error$'\t'*) die 2 "${out#*$'\t'}" ;; esac
+  printf '%s\n' "$out"
+}
+
+profile_active() { [ -n "$PROFILE_NAME$PROFILE_REPO" ]; }
+
+profile_label() {
+  printf '%s\n' "$PROFILE_NAME${PROFILE_NAME:+${PROFILE_REPO:+, }}$PROFILE_REPO"
+}
+
+profile_notice() {
+  local key name="" repo=""
+  for key in $PROFILE_KEYS; do
+    case $(value_source "$key") in
+      "named profile") name=$PROFILE_NAME ;;
+      "repo profile") repo=$PROFILE_REPO ;;
+    esac
+  done
+  [ -n "$name$repo" ] || return 0
+  printf '%s: using profile %s\n' "$PROG" "$name${name:+${repo:+, }}$repo" >&2
+}
+
+check_coordinator() {
+  [ -n "$COORDINATOR" ] || usage_error "--coordinator is required (valid: $(comma_list "$COORDINATORS"))"
+  is_one_of "$COORDINATOR" "$COORDINATORS" || bad_value coordinator "unknown coordinator: $COORDINATOR (valid: $(comma_list "$COORDINATORS"))"
+}
+
+normalize_named_chain() {
+  local raw=$1 item target backend cap account items=()
+  case $raw in
+    ,*|*,|*$'\r'*|*$'\n'*) bad_value implementor "invalid implementer chain" ;;
+  esac
+  IFS=, read -r -a items <<< "$raw"
+  for item in "${!items[@]}"; do
+    items[$item]=$(printf '%s' "${items[$item]}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+  done
+  NAMED_ROUTES=$(subscription_routes_build "${items[@]}") || bad_value implementor "invalid implementer chain"
+  for item in "${items[@]}"; do
+    target=${item%%:*}
+    subscription_route_parse "$target"
+    backend=$ROUTE_BACKEND
+    case ",$CHAIN," in *",$backend,"*) ;; *) CHAIN=${CHAIN:+$CHAIN,}$backend ;; esac
+    account=null
+    if [ -n "$ROUTE_SUBSCRIPTION_ID" ]; then
+      account=$(subscription_route_account "$backend" "$ROUTE_SUBSCRIPTION_ID") ||
+        bad_value implementor "cannot select $target"
+    elif [ "$item" != "$target" ]; then
+      cap=${item#*:}
+      LIMITS=${LIMITS:+$LIMITS,}$backend:$cap
+    fi
+    ROUTE_ACCOUNTS+=( "$account" )
+  done
+}
+
+normalize_chain() {
+  local raw item backend effort items=()
+  [ -n "$IMPLEMENTOR" ] || usage_error "--implementor is required (valid: $(comma_list "$BACKENDS"))"
+  case $IMPLEMENTOR in *@*) normalize_named_chain "$IMPLEMENTOR"; return ;; esac
+  raw=$(printf '%s' "$IMPLEMENTOR" | tr -d '[:space:]')
+  case $raw in ''|,*|*,|*,,*) bad_value implementor "$IMPLEMENTOR_FLAG has an empty name: $IMPLEMENTOR" ;; esac
+  IFS=, read -r -a items <<< "$raw"
+  for item in "${items[@]}"; do
+    backend=$item effort=""
+    case $item in *:*) backend=${item%%:*}; effort=${item#*:} ;; esac
+    [ -n "$backend" ] || bad_value implementor "$IMPLEMENTOR_FLAG has an empty name: $IMPLEMENTOR"
+    is_one_of "$backend" "$BACKENDS" || bad_value implementor "unknown implementor: $backend (valid: $(comma_list "$BACKENDS"))"
+    case ",$CHAIN," in *",$backend,"*) bad_value implementor "implementor listed twice: $backend" ;; esac
+    CHAIN=${CHAIN:+$CHAIN,}$backend
+    case $item in
+      *:*)
+        limit_valid "$effort" ||
+          bad_value implementor "unknown effort for $backend: $effort (valid: low, medium, high, xhigh, max), optionally with +fixed"
+        LIMITS=${LIMITS:+$LIMITS,}$backend:$effort
+        ;;
+    esac
+  done
+}
+
+coord_models() {
+  # shellcheck disable=SC2016
+  catalog_value '.coordinators[$c].models | keys_unsorted | join(" ")' --arg c "$COORDINATOR"
+}
+
+model_id() {
+  # shellcheck disable=SC2016
+  catalog_value '.coordinators[$c].models[$m].id' --arg c "$COORDINATOR" --arg m "$1"
+}
+
+model_efforts() {
+  # shellcheck disable=SC2016
+  catalog_value '.coordinators[$c].models[$m].efforts | join(" ")' --arg c "$COORDINATOR" --arg m "$1"
+}
+
+default_model() {
+  # shellcheck disable=SC2016
+  catalog_value '.coordinators[$c].default' --arg c "$COORDINATOR"
+}
+
+default_effort() {
+  # shellcheck disable=SC2016
+  catalog_value '.coordinators[$c].defaultEffort' --arg c "$COORDINATOR"
+}
+
+coord_modes() {
+  # shellcheck disable=SC2016
+  catalog_value '.coordinators[$c].modes | keys_unsorted | join(" ")' --arg c "$COORDINATOR"
+}
+
+default_mode() {
+  # shellcheck disable=SC2016
+  catalog_value '.coordinators[$c].defaultMode' --arg c "$COORDINATOR"
+}
+
+mode_cli() {
+  # shellcheck disable=SC2016
+  catalog_value '.coordinators[$c].modes[$m].cli // empty' --arg c "$COORDINATOR" --arg m "$1"
+}
+
+comma_list() { printf '%s' "$1" | tr ' ' ',' | sed 's/,/, /g'; }
+
+check_coordinator_model() {
+  local supported allowed account
+  supported=$(coord_models)
+  allowed=$supported
+  if [ -n "$COORD_SUBSCRIPTION" ]; then
+    account=$(subscription_route_account "$COORDINATOR" "$COORD_SUBSCRIPTION") ||
+      bad_value coordinator_subscription "cannot select coordinator account"
+    allowed=$(jq -r --arg supported "$supported" '
+      .models as $allowed | ($supported | split(" "))
+      | map(select(. as $alias | $allowed == null or ($allowed | index($alias) != null)))
+      | join(" ")
+    ' <<< "$account")
+    [ -n "$allowed" ] || bad_value coordinator_subscription "account has no supported coordinator model for $COORDINATOR"
+  fi
+  if [ -z "$COORD_MODEL" ]; then
+    COORD_MODEL=$(default_model)
+    is_one_of "$COORD_MODEL" "$allowed" || COORD_MODEL=${allowed%% *}
+    mark_source COORD_MODEL default
+  fi
+  is_one_of "$COORD_MODEL" "$supported" ||
+    bad_value coordinator_model "unknown coordinator model for $COORDINATOR: $COORD_MODEL (valid: $(comma_list "$supported"))"
+  is_one_of "$COORD_MODEL" "$allowed" ||
+    bad_value coordinator_model "model $COORD_MODEL is not allowed for $COORDINATOR@$COORD_SUBSCRIPTION"
+}
+
+check_coordinator_effort() {
+  [ -n "$COORD_EFFORT" ] || { COORD_EFFORT=$(default_effort); mark_source COORD_EFFORT default; }
+  is_one_of "$COORD_EFFORT" "$(model_efforts "$COORD_MODEL")" ||
+    bad_value coordinator_effort "effort $COORD_EFFORT is not available for $COORD_MODEL (valid: $(comma_list "$(model_efforts "$COORD_MODEL")"))"
+}
+
+check_coordinator_mode() {
+  [ -n "$COORD_MODE" ] || { COORD_MODE=$(default_mode); mark_source COORD_MODE default; }
+  is_one_of "$COORD_MODE" "$(coord_modes)" ||
+    bad_value coordinator_mode "unknown coordinator mode for $COORDINATOR: $COORD_MODE (valid: $(comma_list "$(coord_modes)"))"
+}
+
+coordinator_model_id() {
+  local id
+  id=$(model_id "$COORD_MODEL")
+  if [ "$COORDINATOR" = codex ]; then printf '%s\n' "$id"; else printf '%s-%s\n' "$id" "$COORD_EFFORT"; fi
+}
+
+dry_run() { [ "$DRY_RUN" = 1 ]; }
+
+json_list() {
+  local item
+  for item in "$@"; do jq -n -c --arg item "$item" '$item'; done | jq -s -c .
+}
+
+csv_json() {
+  local items=()
+  IFS=, read -r -a items <<< "$1"
+  json_list ${items[@]+"${items[@]}"}
+}
+
+plan_exports_json() {
+  local name pairs=()
+  for name in "${EXPORTS[@]}"; do pairs+=( "$name=${!name}" ); done
+  pairs+=( "$@" )
+  json_list "${pairs[@]}" | jq -c 'map(index("=") as $i | {key: .[:$i], value: .[$i + 1:]}) | from_entries'
+}
+
+plan_named_routes_json() {
+  local account route
+  for account in "${ROUTE_ACCOUNTS[@]}"; do printf '%s\n' "$account"; done |
+    jq -cs --argjson wire "$NAMED_ROUTES" 'to_entries | map($wire.routes[.key] + {accountName: .value.name})' |
+    jq -c '.[]' |
+    while IFS= read -r route; do
+      jq -c --arg transport "$(route_transport_text)" '
+        {backend, transport: $transport} + (if .subscriptionId == null then {} else {subscriptionId, accountName} end)
+      ' <<< "$route"
+    done | jq -cs .
+}
+
+plan_routes_json() {
+  if [ -n "$NAMED_ROUTES" ]; then plan_named_routes_json; return; fi
+  local backend backends=() routes=()
+  IFS=, read -r -a backends <<< "$AI_IMPL_CHAIN"
+  for backend in ${backends[@]+"${backends[@]}"}; do
+    [ -n "$backend" ] || continue
+    routes+=( "$backend" "$(route_transport_text)" )
+  done
+  json_list ${routes[@]+"${routes[@]}"} | jq -c '[range(0; length; 2) as $i | {backend: .[$i], transport: .[$i + 1]}]'
+}
+
+plan_profile_json() {
+  # shellcheck disable=SC2016
+  jq -n -c --arg file "$PROFILES_FILE" --arg repo "$PROFILE_REPO" --arg name "$PROFILE_NAME" --arg top "$PROFILE_TOP" \
+    '{file: $file, repo: (if $repo == "" then null else $repo end), name: (if $name == "" then null else $name end), top: $top}'
+}
+
+plan_sources_json() {
+  local key pairs=()
+  for key in $PROFILE_KEYS; do
+    [ "$key" != coordinator_subscription ] || [ -n "$COORD_SUBSCRIPTION" ] || continue
+    pairs+=( "$key=$(value_source "$key")" )
+  done
+  json_list "${pairs[@]}" | jq -c 'map(index("=") as $i | {key: .[:$i], value: .[$i + 1:]}) | from_entries'
+}
+
+plan_ignored_json() {
+  json_list ${IGNORED[@]+"${IGNORED[@]}"} |
+    jq -c 'map(split("\t") | {key: .[0], value: .[1], source: .[2], coordinator: .[3]})'
+}
+
+plan_profile_extra_json() {
+  [ -n "$PROFILES_FILE" ] || { echo '{}'; return 0; }
+  # shellcheck disable=SC2016
+  profile_active || { jq -n -c --argjson profile "$(plan_profile_json)" '{profile: $profile}'; return 0; }
+  # shellcheck disable=SC2016
+  jq -n -c --argjson profile "$(plan_profile_json)" --argjson sources "$(plan_sources_json)" --argjson ignored "$(plan_ignored_json)" \
+    '{profile: $profile, sources: $sources, ignored: $ignored}'
+}
+
+plan_files_json() {
+  if [ -z "$PLAN_FILE" ]; then echo '[]'; return 0; fi
+  jq -n -c --arg path "$PLAN_FILE" --argjson content "$PLAN_FILE_CONTENT" '[{path: $path, content: $content}]'
+}
+
+print_plan_json() {
+  # shellcheck disable=SC2016
+  jq -n -c \
+    --arg coordinator "$AI_COORDINATOR" \
+    --arg coordinator_subscription "$COORD_SUBSCRIPTION" \
+    --argjson named_routes "${NAMED_ROUTES:-null}" \
+    --arg model "$AI_COORDINATOR_MODEL" \
+    --arg model_alias "$COORD_MODEL" \
+    --arg effort "$AI_COORDINATOR_EFFORT" \
+    --arg mode "$COORD_MODE" \
+    --argjson chain "$(csv_json "$AI_IMPL_CHAIN")" \
+    --argjson limits "$(csv_json "$AI_IMPL_LIMITS")" \
+    --argjson routes "$(plan_routes_json)" \
+    --argjson exports "$(plan_exports_json "$@")" \
+    --argjson unset "$(json_list ${PLAN_UNSET[@]+"${PLAN_UNSET[@]}"})" \
+    --argjson command "$(json_list "${ARGV[@]}")" \
+    --argjson files "$(plan_files_json)" \
+    --argjson warnings "$(json_list ${WARNINGS[@]+"${WARNINGS[@]}"})" \
+    --argjson profile "$(plan_profile_extra_json)" \
+    '{
+      schema: 1,
+      dry_run: true,
+      coordinator: $coordinator,
+      model: $model,
+      model_alias: $model_alias,
+      effort: $effort,
+      mode: $mode,
+      chain: $chain,
+      limits: $limits,
+      routes: $routes,
+      exports: $exports,
+      unset: $unset,
+      sync: null,
+      command: $command,
+      files: $files,
+      warnings: $warnings
+    } + $profile
+      + (if $coordinator_subscription == "" then {} else {coordinator_subscription_id: $coordinator_subscription} end)
+      + (if $named_routes == null then {} else {implementer_routes: $named_routes.routes} end)'
+}
+
+print_ignored() {
+  local key value rest
+  key=${1%%$'\t'*} rest=${1#*$'\t'}
+  value=${rest%%$'\t'*} rest=${rest#*$'\t'}
+  printf '%s: %s (ignored: profile is for %s)\n' "$key" "$value" "${rest#*$'\t'}"
+}
+
+print_profile() {
+  local key var entry
+  if [ -n "$PROFILES_FILE" ] && [ -z "$PROFILE_REPO" ]; then
+    printf 'profile: %s (no repo entry matches %s)\n' "$PROFILES_FILE" "$PROFILE_TOP"
+  fi
+  profile_active || return 0
+  printf 'profile: %s (%s)\n' "$PROFILES_FILE" "$(profile_label)"
+  for key in $PROFILE_KEYS; do
+    [ "$key" != coordinator_subscription ] || [ -n "$COORD_SUBSCRIPTION" ] || continue
+    var=$(profile_var "$key")
+    printf '%s: %s (%s)\n' "$key" "${!var}" "$(value_source "$key")"
+  done
+  for entry in ${IGNORED[@]+"${IGNORED[@]}"}; do print_ignored "$entry"; done
+}
+
+print_plan() {
+  local name arg
+  print_profile
+  for name in "${EXPORTS[@]}"; do printf 'env %s=%s\n' "$name" "${!name}"; done
+  for name in "$@"; do printf 'env %s=%s\n' "${name%%=*}" "${name#*=}"; done
+  if [ -n "$AI_IMPL_LIMITS" ] && limits_parse "$AI_IMPL_LIMITS"; then printf 'limits %s\n' "$(limits_format)"; fi
+  echo 'routes:'
+  route_lines "$AI_IMPL_CHAIN" "$NAMED_ROUTES" | sed 's/^/  /'
+  for arg in "${ARGV[@]}"; do printf 'arg %q\n' "$arg"; done
+  for arg in ${WARNINGS[@]+"${WARNINGS[@]}"}; do printf 'warning: %s\n' "$arg"; done
+}
+
+warn_plan() { WARNINGS+=( "$1" ); }
+
+warn_missing_cli() {
+  command -v "$1" >/dev/null 2>&1 || warn_plan "$1 CLI not found on PATH (the launch would fail)"
+}
+
+launch_coordinator_account() {
+  exec python3 -I -B "$AI_HOME/lib/subscription_launch.py" "$COORDINATOR" "$COORD_SUBSCRIPTION" "$COORD_MODEL" "${ARGV[@]}"
+}
+
+agy_settings_json() {
+  jq -n '{ permissions: { allow: ["command(impl)"] } }'
+}
+
+write_agy_settings() {
+  local file=$1 tmp
+  command -v jq >/dev/null 2>&1 || die 2 "jq not found (brew install jq)"
+  mkdir -p "$(dirname "$(dirname "$file")")" || die 2 "cannot create $(dirname "$(dirname "$file")")"
+  [ -d "$(dirname "$file")" ] || mkdir -m 700 "$(dirname "$file")" || die 2 "cannot create $(dirname "$file")"
+  tmp=$(mktemp "$file.XXXXXX") || die 2 "cannot write $file"
+  agy_settings_json > "$tmp"
+  mv -f "$tmp" "$file"
+}
+
+launch_agy() {
+  local cli_mode
+  cli_mode=$(mode_cli "$COORD_MODE")
+  ARGV=( agy --model "$AI_COORDINATOR_MODEL" )
+  [ -z "$cli_mode" ] || ARGV+=( --mode "$cli_mode" )
+  ARGV+=( --settings "$AGY_SETTINGS" ${ARGS[@]+"${ARGS[@]}"} )
+  if dry_run; then
+    warn_missing_cli agy
+    PLAN_FILE=$AGY_SETTINGS PLAN_FILE_CONTENT=$(agy_settings_json | jq -c .)
+    if [ "$DRY_JSON" = 1 ]; then print_plan_json; exit 0; fi
+    printf 'write %q %s\n' "$PLAN_FILE" "$PLAN_FILE_CONTENT"
+    print_plan
+    exit 0
+  fi
+  write_agy_settings "$AGY_SETTINGS"
+  [ -z "$COORD_SUBSCRIPTION" ] || launch_coordinator_account
+  exec "${ARGV[@]}"
+}
+
+coordinator_label() {
+  case $COORDINATOR in
+    codex) echo Codex ;;
+    *) printf '%s\n' "$COORDINATOR" ;;
+  esac
+}
+
+load_passthrough() {
+  local kind rest
+  PT_RULES=0 PT_FLAGS=() PT_VALUE_FLAGS=() PT_SUBCOMMANDS=() PT_REFUSED=() PT_MANAGED=() PT_HINTS=()
+  while IFS=$'\t' read -r kind rest; do
+    case $kind in
+      rules) PT_RULES=1 ;;
+      flag) PT_FLAGS+=( "$rest" ) ;;
+      value) PT_VALUE_FLAGS+=( "$rest" ) ;;
+      sub) PT_SUBCOMMANDS+=( "$rest" ) ;;
+      refused) PT_REFUSED+=( "$rest" ) ;;
+      managed) PT_MANAGED+=( "${rest%%$'\t'*}" ); PT_HINTS+=( "${rest#*$'\t'}" ) ;;
+    esac
+  done < <(
+    # shellcheck disable=SC2016
+    catalog_value '.coordinators[$c].passthrough // empty
+      | "rules",
+        (.flags // [] | .[] | "flag\t\(.)"),
+        (.valueFlags // [] | .[] | "value\t\(.)"),
+        (.subcommands // [] | .[] | "sub\t\(.)"),
+        (.refusedSubcommands // [] | .[] | "refused\t\(.)"),
+        (.managed // {} | to_entries[] | "managed\t\(.key)\t\(.value)")' --arg c "$COORDINATOR"
+  )
+}
+
+in_list() {
+  local item=$1 x
+  shift
+  for x in "$@"; do [ "$x" = "$item" ] && return 0; done
+  return 1
+}
+
+passthrough_flag_ok() {
+  in_list "$1" ${PT_FLAGS[@]+"${PT_FLAGS[@]}"} && return 0
+  case $1 in
+    --*=*) in_list "${1%%=*}" ${PT_VALUE_FLAGS[@]+"${PT_VALUE_FLAGS[@]}"} ;;
+    *) return 1 ;;
+  esac
+}
+
+managed_hint() {
+  local key=$1 i
+  case $key in
+    --*=*) key=${key%%=*} ;;
+    --*) ;;
+    -?*) key=${key:0:2} ;;
+  esac
+  for ((i = 0; i < ${#PT_MANAGED[@]}; i++)); do
+    [ "${PT_MANAGED[i]}" != "$key" ] || { printf '%s\n' "${PT_HINTS[i]}"; return 0; }
+  done
+}
+
+passthrough_summary() {
+  local items=( "prompt words" ${PT_SUBCOMMANDS[@]+"${PT_SUBCOMMANDS[@]}"} ${PT_FLAGS[@]+"${PT_FLAGS[@]}"} ) out="" item
+  for item in "${items[@]}"; do out=${out:+$out, }$item; done
+  printf '%s\n' "$out"
+}
+
+refuse_passthrough_flag() {
+  local hint
+  hint=$(managed_hint "$1")
+  [ -z "$hint" ] || usage_error "$(coordinator_label) override is managed by ai: $1 (use $hint)"
+  usage_error "$(coordinator_label) argument is not allowed after --: $1 (allowed: $(passthrough_summary))"
+}
+
+check_passthrough_args() {
+  local arg
+  [ ${#ARGS[@]} -gt 0 ] || return 0
+  load_passthrough
+  [ "$PT_RULES" = 1 ] || usage_error "the catalog has no passthrough rules for $COORDINATOR, so arguments after -- are refused"
+  for arg in "${ARGS[@]}"; do
+    case $arg in
+      -*) passthrough_flag_ok "$arg" || refuse_passthrough_flag "$arg" ;;
+      *)
+        if in_list "$arg" ${PT_REFUSED[@]+"${PT_REFUSED[@]}"}; then
+          usage_error "$(coordinator_label) subcommand is not allowed after --: $arg"
+        fi
+        ;;
+    esac
+  done
+}
+
+codex_logged_in() {
+  local status rc=0
+  status=$("${CODEX_ENV[@]}" "$1" login status 2>&1) || rc=$?
+  [ "$rc" = 0 ] && grep -qi 'Logged in using ChatGPT' <<< "$status"
+}
+
+codex_launch_warnings() {
+  if ! command -v "$1" >/dev/null 2>&1; then
+    warn_plan "codex CLI not found: $1 (the launch would exit 2)"
+  elif [ ! -d "${CODEX_HOME:-$HOME/.codex}" ] || ! codex_logged_in "$1"; then
+    warn_plan "Codex is not logged in with ChatGPT (the launch would exit 4)"
+  fi
+}
+
+launch_codex() {
+  local role bare cli_mode tool_env binary=${CODEX_BIN:-codex}
+  local secret_keys=( OPENAI_API_KEY CODEX_API_KEY OPENAI_BASE_URL OPENAI_ORG_ID OPENAI_PROJECT_ID CODEX_CONFIG MODEL_PROVIDER DEFAULT_AUTH_REQUEST ) key
+  if [ -n "$COORD_SUBSCRIPTION" ]; then secret_keys+=( OPENAI_API_BASE CODEX_PATH ); fi
+  CODEX_ENV=( env )
+  for key in "${secret_keys[@]}"; do CODEX_ENV+=( -u "$key" ); done
+  CODEX_ENV+=( "PATH=$AI_HOME/bin:$PATH" )
+  role=$("$IMPL_BIN" mode-text)
+  bare=$(model_id "$COORD_MODEL")
+  cli_mode=$(mode_cli "$COORD_MODE")
+  tool_env=$(jq -nr --arg c "$AI_COORDINATOR" --arg m "$AI_COORDINATOR_MODEL" --arg e "$AI_COORDINATOR_EFFORT" \
+    --arg chain "$AI_IMPL_CHAIN" --arg limits "$AI_IMPL_LIMITS" --arg plan "${AI_PLAN_FILE:-}" --arg toolPath "$AI_HOME/bin:$PATH" --arg binary "${CODEX_BIN:-}" \
+    --arg coordinatorSubscription "$COORD_SUBSCRIPTION" --arg routes "$NAMED_ROUTES" --arg data "${AI_ORCHESTRATOR_DATA_DIR:-}" \
+    --arg state "${AI_ORCHESTRATOR_STATE_ROOT-}" --arg stateSet "${AI_ORCHESTRATOR_STATE_ROOT+x}" \
+    --arg roots "${AI_ORCHESTRATOR_ROOTS_FILE-}" --arg rootsSet "${AI_ORCHESTRATOR_ROOTS_FILE+x}" \
+    '{AI_COORDINATOR:$c,AI_COORDINATOR_MODEL:$m,AI_COORDINATOR_EFFORT:$e,AI_IMPL_CHAIN:$chain,AI_IMPL_LIMITS:$limits,AI_PLAN_FILE:$plan,PATH:$toolPath,CODEX_BIN:$binary}
+      + (if $stateSet == "x" then {AI_ORCHESTRATOR_STATE_ROOT:$state} else {} end)
+      + (if $rootsSet == "x" then {AI_ORCHESTRATOR_ROOTS_FILE:$roots} else {} end)
+      + (if $coordinatorSubscription != "" then {AI_COORDINATOR_SUBSCRIPTION_ID:$coordinatorSubscription} else {} end)
+      + (if $routes != "" then {AI_IMPL_ROUTES_JSON:$routes} else {} end)
+      + (if $routes != "" and $data != "" then {AI_ORCHESTRATOR_DATA_DIR:$data} else {} end)
+      | to_entries | "{" + (map("\(.key)=\(.value|tojson)") | join(",")) + "}"')
+  ARGV=( "$binary" --no-daemon --model "$bare"
+    -c 'model_provider="openai"' -c 'forced_login_method="chatgpt"'
+    -c "model_reasoning_effort=\"$COORD_EFFORT\""
+    -c "shell_environment_policy.set=$tool_env"
+    -c "developer_instructions=$(jq -Rn --arg text "$role" '$text')" )
+  case $cli_mode in
+    agent) ARGV+=( --approve-for-me ) ;;
+    workspace-write|read-only) ARGV+=( --sandbox "$cli_mode" --ask-for-approval on-request ) ;;
+    *) die 2 "unsupported Codex permission mode: $cli_mode" ;;
+  esac
+  ARGV+=( ${ARGS[@]+"${ARGS[@]}"} )
+  if dry_run; then
+    if [ -n "$COORD_SUBSCRIPTION" ]; then
+      warn_missing_cli "$binary"
+    else
+      codex_launch_warnings "$binary"
+    fi
+    PLAN_UNSET=( "${secret_keys[@]}" )
+    if [ "$DRY_JSON" = 1 ]; then print_plan_json "PATH=$AI_HOME/bin:$PATH"; exit 0; fi
+    printf 'unset %s\n' "${PLAN_UNSET[*]}"
+    print_plan "PATH=$AI_HOME/bin:$PATH"
+    exit 0
+  fi
+  command -v "$binary" >/dev/null 2>&1 || die 2 "codex CLI not found: $binary (install Codex, then run codex login)"
+  [ -z "$COORD_SUBSCRIPTION" ] || launch_coordinator_account
+  codex_logged_in "$binary" || die 4 "Codex requires your existing ChatGPT login. Run codex login and choose ChatGPT, then retry."
+  exec "${CODEX_ENV[@]}" "${ARGV[@]}"
+}
+
+main() {
+  if [ "${1:-}" = --list-profiles ]; then
+    [ "$#" -eq 2 ] && [ "$2" = --json ] || usage_error "use ai --list-profiles --json by itself"
+    list_profiles
+    return
+  fi
+  catalog_check || exit 2
+  COORDINATORS=$(catalog_value '.coordinators | del(.claude) | keys_unsorted | join(" ")')
+  BACKENDS=$(catalog_value '.implementers | del(.claude) | keys_unsorted | join(" ")')
+  [ $# -gt 0 ] || { usage; exit 0; }
+  parse_args "$@"
+  load_profiles
+  check_coordinator
+  normalize_chain
+  check_coordinator_model
+  check_coordinator_effort
+  check_coordinator_mode
+  check_passthrough_args
+  AI_COORDINATOR=$COORDINATOR
+  AI_COORDINATOR_MODEL=$(coordinator_model_id)
+  AI_COORDINATOR_EFFORT=$COORD_EFFORT
+  AI_IMPL_CHAIN=$CHAIN
+  AI_IMPL_LIMITS=$LIMITS
+  unset AI_COORDINATOR_SUBSCRIPTION_ID AI_IMPL_ROUTES_JSON
+  if [ -n "$COORD_SUBSCRIPTION" ]; then
+    export AI_COORDINATOR_SUBSCRIPTION_ID="$COORD_SUBSCRIPTION"
+    EXPORTS+=( AI_COORDINATOR_SUBSCRIPTION_ID )
+  fi
+  if [ -n "$NAMED_ROUTES" ]; then
+    export AI_IMPL_ROUTES_JSON="$NAMED_ROUTES"
+    EXPORTS+=( AI_IMPL_ROUTES_JSON )
+  fi
+  export "${EXPORTS[@]}"
+  dry_run || profile_notice
+  case $COORDINATOR in
+    agy) launch_agy ;;
+    codex) launch_codex ;;
+    *) die 2 "no coordinator launcher for $COORDINATOR" ;;
+  esac
+}
+
+main "$@"

@@ -1,0 +1,7 @@
+diff --git a/src/retry.ts b/src/retry.ts
+new file mode 100644
+index 0000000..cf302ef
+--- /dev/null
++++ b/src/retry.ts
+@@ -0,0 +1 @@
++export const retry = 3

@@ -1,0 +1,36 @@
+#!/bin/bash
+set -euo pipefail
+unset CDPATH
+
+impl_home() {
+  local self=$1 target
+  while [ -L "$self" ]; do
+    target=$(readlink "$self")
+    case $target in
+      /*) self=$target ;;
+      *) self=$(dirname "$self")/$target ;;
+    esac
+  done
+  cd "$(dirname "$self")/.." && pwd -P
+}
+
+IMPL_HOME=$(impl_home "${BASH_SOURCE[0]}")
+# shellcheck disable=SC2034
+PROG=impl
+
+if [ "${1:-}" = mode-text ]; then
+  shift
+  # shellcheck source=/dev/null
+  . "$IMPL_HOME/lib/mode-text.sh"
+  mode_text_main "$@"
+fi
+# shellcheck source=/dev/null
+. "$IMPL_HOME/lib/core-lib.sh"
+# shellcheck source=/dev/null
+. "$IMPL_HOME/lib/core.sh"
+
+unset GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_NAMESPACE \
+  GIT_CONFIG GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_SHALLOW_FILE
+isolate_git_config
+main "$@"

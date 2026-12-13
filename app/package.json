@@ -1,0 +1,59 @@
+{
+  "name": "ai-orchestrator",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Desktop cockpit for multi-AI coding sessions",
+  "main": "dist/electron/main.js",
+  "scripts": {
+    "dev": "npm run build && electron .",
+    "build": "npm run build:web && npm run build:node",
+    "build:web": "vite build",
+    "build:node": "tsc -p tsconfig.node.json",
+    "start": "npm run build && electron .",
+    "serve": "node dist/server/serve.js",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
+    "test": "vitest run",
+    "e2e": "npm run build && playwright test",
+    "package": "npm run build && node scripts/write-build-info.mjs && electron-builder --mac",
+    "install-app": "bash scripts/install-app.sh"
+  },
+  "dependencies": {
+    "@agentclientprotocol/codex-acp": "2.12.1",
+    "@agentclientprotocol/sdk": "2.12.0",
+    "express": "5.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-markdown": "10.1.0",
+    "remark-gfm": "4.0.1",
+    "ws": "8.23.0",
+    "zustand": "5.1.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@tailwindcss/vite": "4.3.5",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
+    "@types/express": "5.0.6",
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@types/ws": "8.18.2",
+    "@vitejs/plugin-react": "6.3.0",
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0",
+    "happy-dom": "21.0.4",
+    "tailwindcss": "4.3.5",
+    "typescript": "7.0.2",
+    "vite": "8.4.0",
+    "vitest": "5.1.2"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "overrides": {
+    "tar@^7": "8.0.5",
+    "minimatch@>=7 <11.0.13": "11.0.13"
+  }
+}

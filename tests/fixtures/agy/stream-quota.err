@@ -1,0 +1,2 @@
+error: Third-party quota reached. Resets in 2h6m5s.
+AGY_ERROR: {"short_error":"RESOURCE_EXHAUSTED (code 429): Third-party quota reached. Resets in 2h6m5s.","status":"RESOURCE_EXHAUSTED","error_code":429,"code_kind":"http","retryable":true}

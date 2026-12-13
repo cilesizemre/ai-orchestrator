@@ -1,0 +1,150 @@
+{
+  "steps": [
+    { "expect": "prompt" },
+    {
+      "update": {
+        "_meta": { "claudeCode": { "toolName": "Agent" } },
+        "toolCallId": "toolu_01BESwrpdCwCVknSoEYHCXsd",
+        "sessionUpdate": "tool_call",
+        "name": "Agent",
+        "rawInput": {},
+        "status": "pending",
+        "title": "Task",
+        "kind": "think",
+        "content": []
+      }
+    },
+    {
+      "update": {
+        "_meta": { "claudeCode": { "toolName": "Agent" } },
+        "toolCallId": "toolu_01BESwrpdCwCVknSoEYHCXsd",
+        "sessionUpdate": "tool_call_update",
+        "rawInput": { "description": "Implementer OK check" },
+        "title": "Implementer OK check"
+      }
+    },
+    {
+      "update": {
+        "_meta": { "claudeCode": { "toolName": "Agent" } },
+        "toolCallId": "toolu_01BESwrpdCwCVknSoEYHCXsd",
+        "sessionUpdate": "tool_call_update",
+        "rawInput": {
+          "description": "Implementer OK check",
+          "subagent_type": "ai-orchestrator:implementer"
+        }
+      }
+    },
+    {
+      "update": {
+        "_meta": { "claudeCode": { "toolName": "Agent" } },
+        "toolCallId": "toolu_01BESwrpdCwCVknSoEYHCXsd",
+        "sessionUpdate": "tool_call_update",
+        "rawInput": {
+          "description": "Implementer OK check",
+          "subagent_type": "ai-orchestrator:implementer",
+          "run_in_background": false
+        }
+      }
+    },
+    {
+      "update": {
+        "_meta": { "claudeCode": { "toolName": "Agent" } },
+        "toolCallId": "toolu_01BESwrpdCwCVknSoEYHCXsd",
+        "sessionUpdate": "tool_call_update",
+        "rawInput": {
+          "description": "Implementer OK check",
+          "subagent_type": "ai-orchestrator:implementer",
+          "run_in_background": false,
+          "effort": "high"
+        },
+        "title": "Implementer OK check (high effort)"
+      }
+    },
+    {
+      "update": {
+        "_meta": { "claudeCode": { "toolName": "Agent" } },
+        "toolCallId": "toolu_01BESwrpdCwCVknSoEYHCXsd",
+        "sessionUpdate": "tool_call_update",
+        "rawInput": {
+          "description": "Implementer OK check",
+          "subagent_type": "ai-orchestrator:implementer",
+          "run_in_background": false,
+          "effort": "high",
+          "prompt": "Reply with the single word OK."
+        },
+        "content": [
+          {
+            "type": "content",
+            "content": { "type": "text", "text": "Reply with the single word OK." }
+          }
+        ]
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "usage_update",
+        "used": 35049,
+        "size": 1000000,
+        "_meta": { "_claude/model": "claude-haiku-5-5" }
+      }
+    },
+    {
+      "update": {
+        "_meta": {
+          "claudeCode": {
+            "toolName": "Agent",
+            "toolResponse": {
+              "status": "completed",
+              "prompt": "Reply with the single word OK.",
+              "agentId": "ad0b1226c91034235",
+              "agentType": "ai-orchestrator:implementer",
+              "content": [{ "type": "text", "text": "OK" }],
+              "resolvedModel": "claude-haiku-5-5",
+              "totalDurationMs": 1021,
+              "totalTokens": 23227,
+              "totalToolUseCount": 0,
+              "canContinueAgent": true
+            }
+          }
+        },
+        "toolCallId": "toolu_01BESwrpdCwCVknSoEYHCXsd",
+        "sessionUpdate": "tool_call_update"
+      }
+    },
+    {
+      "update": {
+        "_meta": { "claudeCode": { "toolName": "Agent" } },
+        "toolCallId": "toolu_01BESwrpdCwCVknSoEYHCXsd",
+        "sessionUpdate": "tool_call_update",
+        "status": "completed",
+        "rawOutput": [
+          {
+            "type": "text",
+            "text": "OK\nagentId: ad0b1226c91034235\n<usage>subagent_tokens: 23227\ntool_uses: 0\nduration_ms: 1021</usage>"
+          }
+        ],
+        "content": [{ "type": "content", "content": { "type": "text", "text": "OK" } }]
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": { "type": "text", "text": "The implementer subagent replied: **OK**" },
+        "messageId": "msg_011ChRbfJEkuEcBCRg8h9kYn"
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "usage_update",
+        "used": 35519,
+        "size": 1000000,
+        "cost": { "amount": 0.015311485, "currency": "USD" },
+        "_meta": {
+          "_claude/origin": { "kind": "human" },
+          "_claude/model": "claude-haiku-5-5"
+        }
+      }
+    },
+    { "stop": "end_turn" }
+  ]
+}

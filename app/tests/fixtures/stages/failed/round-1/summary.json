@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "stage_id": "st-20261126T175342-91ab",
+  "round": 1,
+  "backend": "stub",
+  "model": {
+    "requested": "x",
+    "resolved": "stub/x"
+  },
+  "effort": {
+    "requested": "high",
+    "applied": "high",
+    "limit": null,
+    "clamped": false,
+    "note": "stub effort high"
+  },
+  "score": null,
+  "status": "failed",
+  "child_exit": 1,
+  "models": "stub/model",
+  "session": "stub-session-1",
+  "resumed_session": null,
+  "cost": {},
+  "notes": [
+    "stub_note: failed"
+  ],
+  "fallbacks": [],
+  "started_at": "2026-11-26T14:53:43Z",
+  "ended_at": "2026-11-26T14:53:43Z"
+}

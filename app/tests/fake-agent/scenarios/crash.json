@@ -1,0 +1,21 @@
+{
+  "steps": [
+    { "expect": "prompt" },
+    {
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": { "type": "text", "text": "Starting response before crash..." },
+        "messageId": "msg_fake_crash_1"
+      }
+    },
+    {
+      "crash": {
+        "code": 1,
+        "stderr": [
+          "error: upstream connection reset",
+          "fatal: simulated mid-turn crash"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,227 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Message } from '../../web/chat/Message.js';
+import { useAppStore } from '../../web/state/store.js';
+
+const originalAiOrchestrator = window.aiOrchestrator;
+
+afterEach(() => {
+  cleanup();
+  useAppStore.getState().clearError();
+  if (originalAiOrchestrator === undefined) {
+    delete window.aiOrchestrator;
+  } else {
+    window.aiOrchestrator = originalAiOrchestrator;
+  }
+  vi.restoreAllMocks();
+});
+
+describe('Message markdown links', () => {
+  it('preserves file:// and https:// href attributes in assistant markdown links', () => {
+    render(
+      <Message
+        role="assistant"
+        text="See [my file](file:///Users/example/my%20file.md#L10-L20) and [docs](https://example.com/docs)."
+      />,
+    );
+
+    const fileLink = screen.getByRole('link', { name: 'my file' });
+    const httpsLink = screen.getByRole('link', { name: 'docs' });
+
+    expect(fileLink.getAttribute('href')).toBe('file:///Users/example/my%20file.md#L10-L20');
+    expect(httpsLink.getAttribute('href')).toBe('https://example.com/docs');
+  });
+
+  it('sanitizes javascript: and data: links so they have no unsafe href', () => {
+    render(
+      <Message
+        role="assistant"
+        text="Bad [js](javascript:alert(1)) and [data](data:text/html,<script>alert(1)</script>)."
+      />,
+    );
+
+    const jsAnchor = screen.getByText('js').closest('a');
+    const dataAnchor = screen.getByText('data').closest('a');
+
+    expect(jsAnchor).not.toBeNull();
+    expect(jsAnchor?.getAttribute('href')).toBeNull();
+    expect(dataAnchor).not.toBeNull();
+    expect(dataAnchor?.getAttribute('href')).toBeNull();
+  });
+
+  it('strips file:// when used in markdown image src', () => {
+    const { container } = render(
+      <Message role="assistant" text="![img](file:///tmp/secret.png)" />,
+    );
+
+    const img = container.querySelector('img');
+    expect(img).not.toBeNull();
+    expect(img?.getAttribute('src') ?? '').toBe('');
+  });
+
+  it('prevents default and calls window.aiOrchestrator.openLink when clicking a file:// link in Electron', async () => {
+    const openLink = vi.fn().mockResolvedValue({ ok: true });
+    window.aiOrchestrator = {
+      getPathForFile: () => '',
+      openLink,
+    };
+
+    render(
+      <Message
+        role="assistant"
+        text="Open [notes.md](file:///Users/example/my%20file.md#L10-L20)"
+      />,
+    );
+
+    const link = screen.getByRole('link', { name: 'notes.md' });
+    const notPrevented = fireEvent.click(link);
+
+    expect(notPrevented).toBe(false);
+    await waitFor(() => {
+      expect(openLink).toHaveBeenCalledWith('file:///Users/example/my%20file.md#L10-L20');
+    });
+  });
+
+  it('calls window.aiOrchestrator.openLink when clicking an https:// link in Electron', async () => {
+    const openLink = vi.fn().mockResolvedValue({ ok: true });
+    window.aiOrchestrator = {
+      getPathForFile: () => '',
+      openLink,
+    };
+
+    render(<Message role="assistant" text="Visit [docs](https://example.com/docs)" />);
+
+    const link = screen.getByRole('link', { name: 'docs' });
+    const notPrevented = fireEvent.click(link);
+
+    expect(notPrevented).toBe(false);
+    await waitFor(() => {
+      expect(openLink).toHaveBeenCalledWith('https://example.com/docs');
+    });
+  });
+
+  it('posts to /api/open-file when clicking a file:// link in browser mode', async () => {
+    delete window.aiOrchestrator;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    render(
+      <Message
+        role="assistant"
+        text="Open [notes.md](file:///Users/example/my%20file.md#L10-L20)"
+      />,
+    );
+
+    const link = screen.getByRole('link', { name: 'notes.md' });
+    const notPrevented = fireEvent.click(link);
+
+    expect(notPrevented).toBe(false);
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith('/api/open-file', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: 'file:///Users/example/my%20file.md#L10-L20' }),
+      });
+    });
+  });
+
+  it('records lastError in store when openLink resolves with ok: false', async () => {
+    const openLink = vi
+      .fn()
+      .mockResolvedValue({ ok: false, error: 'File not found: /tmp/missing.md' });
+    window.aiOrchestrator = {
+      getPathForFile: () => '',
+      openLink,
+    };
+
+    render(<Message role="assistant" text="Open [missing.md](file:///tmp/missing.md)" />);
+
+    fireEvent.click(screen.getByRole('link', { name: 'missing.md' }));
+
+    await waitFor(() => {
+      expect(useAppStore.getState().lastError).toBe('File not found: /tmp/missing.md');
+    });
+  });
+});
+
+describe('Message copy buttons', () => {
+  function mockClipboard() {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.spyOn(navigator, 'clipboard', 'get').mockReturnValue({ writeText } as unknown as Clipboard);
+    return writeText;
+  }
+
+  it('copies the exact code of a fenced code block', async () => {
+    const writeText = mockClipboard();
+    render(<Message role="assistant" text={'Run this:\n\n```ts\nconst a = 1;\nconsole.log(a);\n```'} />);
+
+    fireEvent.click(screen.getByTestId('code-copy'));
+
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith('const a = 1;\nconsole.log(a);');
+    });
+    expect(await screen.findByText('Copied')).toBeTruthy();
+  });
+
+  it('keeps the code copy button outside the code element', () => {
+    const { container } = render(<Message role="assistant" text={'```\nls -la\n```'} />);
+
+    const pre = container.querySelector('pre');
+    expect(pre?.textContent).toBe('ls -la\n');
+    expect(pre?.contains(screen.getByTestId('code-copy'))).toBe(false);
+  });
+
+  it('copies the raw markdown of an assistant message', async () => {
+    const writeText = mockClipboard();
+    const text = 'Hello **world**\n\n- item';
+    render(<Message role="assistant" text={text} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy message' }));
+
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(text);
+    });
+  });
+
+  it('copies the raw text of a user message without the button label', async () => {
+    const writeText = mockClipboard();
+    render(<Message role="user" text="Please fix the bug" />);
+
+    const button = screen.getByTestId('message-copy');
+    expect(button.textContent).toBe('Copy');
+    fireEvent.click(button);
+
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith('Please fix the bug');
+    });
+    expect(await screen.findByText('Copied')).toBeTruthy();
+  });
+
+  it('keeps the user message copy button outside the text bubble', () => {
+    render(<Message role="user" text="Bubble text" />);
+
+    const bubble = screen.getByText('Bubble text');
+    expect(bubble.textContent).toBe('Bubble text');
+    expect(bubble.contains(screen.getByTestId('message-copy'))).toBe(false);
+  });
+
+  it('shows Copy failed when the clipboard rejects', async () => {
+    const writeText = mockClipboard();
+    writeText.mockRejectedValue(new Error('denied'));
+    render(<Message role="user" text="Nope" />);
+
+    fireEvent.click(screen.getByTestId('message-copy'));
+
+    expect(await screen.findByText('Copy failed')).toBeTruthy();
+  });
+
+  it('renders no message copy button when the text is empty', () => {
+    render(<Message role="assistant" text="" />);
+
+    expect(screen.queryByTestId('message-copy')).toBeNull();
+  });
+});

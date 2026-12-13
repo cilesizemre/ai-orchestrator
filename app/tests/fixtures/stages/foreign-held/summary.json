@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "stage_id": "st-20261129T205855-230f",
+  "repo": "/tmp/fixture-repo",
+  "task": null,
+  "rounds": [
+    1
+  ],
+  "sessions": [
+    {
+      "backend": "stub",
+      "session": "stub-session-1"
+    }
+  ],
+  "skipped": [],
+  "final_status": "foreign",
+  "exit_code": 6,
+  "reason": "foreign_model",
+  "disposition": "retained",
+  "published": false,
+  "resolved": null,
+  "updated_at": "2026-11-29T17:58:56Z"
+}

@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "stage_id": "st-20261126T175344-9083",
+  "repo": "/tmp/fixture-repo",
+  "rounds": [
+    1
+  ],
+  "sessions": [
+    {
+      "backend": "stub",
+      "session": "stub-session-1"
+    }
+  ],
+  "skipped": [
+    {
+      "backend": "stub1",
+      "model": "m1",
+      "reason": "precheck quota"
+    },
+    {
+      "backend": "stub2",
+      "model": "m2",
+      "reason": "precheck quota"
+    }
+  ],
+  "final_status": "quota",
+  "exit_code": 9,
+  "updated_at": "2026-11-26T14:53:45Z"
+}

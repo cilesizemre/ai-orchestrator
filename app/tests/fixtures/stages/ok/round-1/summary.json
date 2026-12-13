@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "stage_id": "st-20261126T175337-afe8",
+  "round": 1,
+  "backend": "stub",
+  "model": {
+    "requested": "mid",
+    "resolved": "opencode-go/glm-5.3"
+  },
+  "effort": {
+    "requested": "high",
+    "applied": "high",
+    "limit": null,
+    "clamped": false,
+    "note": "stub effort high"
+  },
+  "score": 32,
+  "status": "ok",
+  "child_exit": 0,
+  "models": "stub/model",
+  "session": "stub-session-1",
+  "resumed_session": null,
+  "cost": {
+    "est_go_usage_usd": 0.04
+  },
+  "notes": [
+    "stub_note: ok",
+    "est_go_usage_usd (session so far, Go list prices): 0.04"
+  ],
+  "fallbacks": [],
+  "started_at": "2026-11-26T14:53:38Z",
+  "ended_at": "2026-11-26T14:53:38Z"
+}

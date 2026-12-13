@@ -1,0 +1,7 @@
+diff --git a/src/errors.ts b/src/errors.ts
+new file mode 100644
+index 0000000..fe5becc
+--- /dev/null
++++ b/src/errors.ts
+@@ -0,0 +1 @@
++export class AppError {}

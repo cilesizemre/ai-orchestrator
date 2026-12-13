@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "stage_id": "st-20261126T175339-0cab",
+  "round": 1,
+  "backend": "stub1",
+  "model": {
+    "requested": "mid",
+    "resolved": "stub/mid"
+  },
+  "effort": {
+    "requested": "high",
+    "applied": "high",
+    "limit": null,
+    "clamped": false,
+    "note": "stub effort high"
+  },
+  "score": null,
+  "status": "quota",
+  "child_exit": 1,
+  "models": "stub/model",
+  "session": "ses-q1",
+  "resumed_session": null,
+  "cost": {},
+  "notes": [
+    "stub_note: quota"
+  ],
+  "fallbacks": [],
+  "started_at": "2026-11-26T14:53:39Z",
+  "ended_at": "2026-11-26T14:53:39Z"
+}
