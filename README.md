@@ -1,10 +1,20 @@
 # ai-orchestrator
 
-You delegate a fix to a coding agent and keep editing. What happens if you both save the same file?
+**Multiple AI coding agents. One command center.**
 
-ai-orchestrator is a macOS desktop app and CLI that runs each implementation round in a private copy of your checkout. A successful round can apply changes automatically when the affected files still match their starting state. If your edits conflict, the orchestrator keeps your files in place and saves the agent's proposed changes separately for review.
+Use the macOS app or CLI to choose a coordinator, set the order of coding agents, and review their changes in one session. Codex or Antigravity can plan and review the work. If an implementer hits its quota, the next one can take over in a fresh copy of your checkout.
 
-Choose a coordinator to plan and review work, then select implementers in fallback order. You can start in the current checkout or a new Git worktree, track each stage, and recover interrupted changes from the desktop or CLI.
+[Install on macOS](#quick-start-on-macos) · [Try it without signing in](#try-a-conflict-without-signing-in) · [Supported providers](#providers)
+
+![Codex coordinates a search fix. Antigravity hits its quota and OpenCode Go takes over. The Files panel shows which changes were applied.](docs/media/demo.gif)
+
+*Demo with simulated agents and a real Git repository. The first attempt’s draft is discarded. The second adds a guard for blank searches and a regression test. Both tests pass.*
+
+## How it works
+
+1. **Choose a team.** Pick a coordinator and order the implementers. Start in the current checkout or a new Git worktree.
+2. **Keep editing.** Each implementation round runs in a separate copy. A successful round can apply its patch automatically if the affected files still match their starting state.
+3. **Review the result.** Inspect the plan, attempts and file diffs. If you and the agent change the same file, your edit stays in place and the entire patch is kept for review.
 
 ## Try a conflict without signing in
 
@@ -46,6 +56,8 @@ Open **ai-orchestrator** in `~/Applications`. In **New Session**, select a dispo
 | DeepSeek | Implementer | A DeepSeek API key in macOS Keychain and the Claude Code CLI as a transport to DeepSeek's API. |
 
 Select accounts in **Settings → Subscriptions**. For DeepSeek, use a dedicated config directory. The default CLI route expects `~/.claude-deepseek/settings.json` (`{}` is valid) and the `deepseek-api-key` Keychain service. Version 0.1 omits Claude as a standalone provider.
+
+![Demo session showing the Codex coordinator, the fallback from Antigravity to OpenCode Go, and the applied and discarded files](docs/media/showcase.png)
 
 ## CLI quick start
 
