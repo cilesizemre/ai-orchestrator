@@ -45,7 +45,7 @@ PY
 test_codex_launcher_model_effort_and_modes() {
   codex_stub
   "$REPO/bin/ai" --coordinator codex --implementor codex:high,agy --coordinator-model astra --coordinator-effort max -- "explain this repository"
-  jq -e '.args[0] == "--no-daemon" and (.args | index("--model")) as $i | .args[$i + 1] == "gpt-6.2-astra"' "$STUB_CODEX_LOG" >/dev/null || fail "base model must be passed separately"
+  jq -e '.args[:3] == ["--no-daemon", "--model", "gpt-6.2-astra"]' "$STUB_CODEX_LOG" >/dev/null || fail "base model must be passed separately"
   jq -e '.args | index("model_reasoning_effort=\"max\"") != null' "$STUB_CODEX_LOG" >/dev/null || fail "reasoning effort missing"
   jq -e '.args | index("--approve-for-me") != null' "$STUB_CODEX_LOG" >/dev/null || fail "auto review missing"
   assert_eq gpt-6.2-astra "$(jq -r .model "$STUB_CODEX_LOG")" "structured model"

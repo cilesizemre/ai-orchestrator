@@ -15,6 +15,9 @@ test('resizes the sidebar by dragging and restores its width after reload', asyn
 
   try {
     const win = await electronApp.firstWindow();
+    // Narrow displays can cap the sidebar at its starting width to keep chat visible.
+    const browserWindow = await electronApp.browserWindow(win);
+    await browserWindow.evaluate((window) => window.setSize(1280, 800));
     const errors: string[] = [];
     win.on('pageerror', (err) => errors.push(err.message));
 
@@ -26,6 +29,7 @@ test('resizes the sidebar by dragging and restores its width after reload', asyn
     expect(Math.abs(initialBox!.width - 240)).toBeLessThanOrEqual(2);
 
     const handle = win.locator('[data-testid="resize-left"]');
+    await expect.poll(async () => Number(await handle.getAttribute('aria-valuemax'))).toBeGreaterThanOrEqual(340);
     const handleBox = await handle.boundingBox();
     expect(handleBox).not.toBeNull();
 
