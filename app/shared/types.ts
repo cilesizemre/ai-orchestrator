@@ -85,6 +85,7 @@ export interface RepoInfo {
   dirty: number;
   root: string;
   worktreeAllowed?: boolean;
+  isGitRepo?: boolean;
 }
 
 export type PreflightResult =

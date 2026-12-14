@@ -230,17 +230,23 @@ export async function prepareCheckout(input: ResolveCheckoutInput): Promise<Prep
     throw new Error(`Repository path ${realRepo} is not under an allowed root in ${rootsFileLabel}`);
   }
 
+  let isGitRepo = false;
   try {
-    const inside = (await runGit(['rev-parse', '--is-inside-work-tree'], realRepo, input.env)).trim();
-    if (inside !== 'true') {
-      throw new Error(`Not a git repository: ${realRepo}`);
-    }
+    isGitRepo = (await runGit(['rev-parse', '--is-inside-work-tree'], realRepo, input.env)).trim() === 'true';
   } catch {
-    throw new Error(`Not a git repository: ${realRepo}`);
+    isGitRepo = false;
   }
 
   if (input.choice.kind === 'current') {
     await assertNoLiveSession(realRepo, input.liveSessions);
+
+    if (!isGitRepo) {
+      return {
+        kind: 'current',
+        path: realRepo,
+        branch: '',
+      };
+    }
 
     let branch = '';
     try {
@@ -258,6 +264,10 @@ export async function prepareCheckout(input: ResolveCheckoutInput): Promise<Prep
       path: realRepo,
       branch,
     };
+  }
+
+  if (!isGitRepo) {
+    throw new Error(`Cannot create a worktree because ${realRepo} is not a git repository`);
   }
 
   const slug = input.choice.slug;

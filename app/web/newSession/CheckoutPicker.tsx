@@ -3,13 +3,14 @@ import type { CheckoutChoice } from '../../shared/types.js';
 export interface CheckoutPickerProps {
   value: CheckoutChoice;
   currentBranch?: string;
+  isPlainFolder?: boolean;
   worktreeHintId?: string;
   slugPreview?: string;
   slugProblemId?: string;
   onChange: (choice: CheckoutChoice) => void;
 }
 
-export function CheckoutPicker({ value, currentBranch, worktreeHintId, slugPreview, slugProblemId, onChange }: CheckoutPickerProps) {
+export function CheckoutPicker({ value, currentBranch, isPlainFolder, worktreeHintId, slugPreview, slugProblemId, onChange }: CheckoutPickerProps) {
   const handleKindChange = (kind: string): void => {
     if (kind === 'current') {
       onChange({ kind: 'current' });
@@ -35,7 +36,7 @@ export function CheckoutPicker({ value, currentBranch, worktreeHintId, slugPrevi
             New worktree
           </option>
           <option value="current" className="bg-panel text-text">
-            {currentBranch ? `Current checkout (${currentBranch})` : 'Current checkout'}
+            {isPlainFolder ? 'Current folder' : currentBranch ? `Current checkout (${currentBranch})` : 'Current checkout'}
           </option>
         </select>
       </label>

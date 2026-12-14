@@ -274,7 +274,9 @@ export function StagesView({ initialRepo, onRepoChange }: { initialRepo?: string
 
   useEffect(() => {
     const controller = new AbortController();
-    void readJson<RepoInfo[]>('/api/repos', controller.signal).then(setRepos).catch((error: Error) => {
+    void readJson<RepoInfo[]>('/api/repos', controller.signal).then((repos) => {
+      if (!controller.signal.aborted) setRepos(repos.filter((entry) => entry.isGitRepo !== false));
+    }).catch((error: Error) => {
       if (!controller.signal.aborted) setRepoError(error.message);
     });
     return () => controller.abort();

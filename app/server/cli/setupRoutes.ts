@@ -155,6 +155,10 @@ export function registerSetupRoutes(app: Express, context: CliRoutesContext): vo
       res.status(400).json({ error: 'Choose a discovered repository.' });
       return;
     }
+    if (repo.isGitRepo === false) {
+      res.status(400).json({ error: 'Setup check requires a Git repository.' });
+      return;
+    }
     const requested: unknown = req.body?.team;
     const selectedTeam = requested == null ? null : parseTeam(requested);
     if (requested != null && !selectedTeam) {
@@ -208,7 +212,9 @@ export function registerSetupRoutes(app: Express, context: CliRoutesContext): vo
       return;
     }
     const requested: unknown = req.body?.repo;
-    const repos = requested === undefined ? await context.listRepos() : [];
+    const repos = requested === undefined
+      ? (await context.listRepos()).filter((entry) => entry.isGitRepo !== false)
+      : [];
     const repo = requested === undefined
       ? repos.find((entry) => entry.path === settings.lastRepo) ?? repos[0]
       : await findCliRepo(context, requested);
@@ -216,6 +222,10 @@ export function registerSetupRoutes(app: Express, context: CliRoutesContext): vo
       res.status(400).json({ error: requested === undefined
         ? 'Add a repository under an allowed root, then try again.'
         : 'Choose a discovered repository.' });
+      return;
+    }
+    if (repo.isGitRepo === false) {
+      res.status(400).json({ error: 'Setup check requires a Git repository.' });
       return;
     }
     await runCheck(context, res, repo.path, null, undefined, [

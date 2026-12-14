@@ -406,4 +406,61 @@ describe('SettingsView', () => {
     expect((await screen.findByRole('status')).textContent).toBe(error);
     expect(button.disabled).toBe(false);
   });
+
+  it('lists, adds and removes workspace folders and refreshes the setup check', async () => {
+    const initial = makeSettings();
+    const plain = '/tmp/plain-folder';
+    const gitRepo = { path: '/tmp/example', root: '/tmp', name: 'example', branch: 'main', dirty: 0 };
+    const plainRepo = { path: plain, root: plain, name: 'plain-folder', branch: '', dirty: 0, isGitRepo: false, worktreeAllowed: false };
+    let roots = ['/tmp'];
+    const repoRequests: string[] = [];
+    const chooseRequests: Array<RequestInit | undefined> = [];
+    const removeRequests: Array<RequestInit | undefined> = [];
+    const json = (body: unknown): Response =>
+      new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const method = init?.method ?? 'GET';
+      if (url === '/api/repos/setup' && method === 'GET') {
+        return json({ rootsFile: '/fixture/roots', canChooseFolder: true, roots });
+      }
+      if (url === '/api/repos' && method === 'GET') {
+        repoRequests.push(url);
+        return json(roots.includes(plain) ? [gitRepo, plainRepo] : [gitRepo]);
+      }
+      if (url === '/api/repos/choose-folder' && method === 'POST') {
+        chooseRequests.push(init);
+        roots = [...roots, plain];
+        return json({ folder: plain, repos: [gitRepo, plainRepo], roots });
+      }
+      if (url === '/api/repos/roots' && method === 'DELETE') {
+        removeRequests.push(init);
+        roots = roots.filter((entry) => entry !== plain);
+        return json({ roots, repos: [gitRepo] });
+      }
+      return json(initial);
+    });
+    useAppStore.setState({ settings: initial });
+
+    render(<SettingsView onClose={vi.fn()} />);
+
+    const section = screen.getByRole('region', { name: 'Workspace folders' });
+    await within(section).findByText('/tmp');
+    expect(within(section).getByText('Stored in', { exact: false }).textContent).toContain('/fixture/roots');
+
+    const beforeAdd = repoRequests.length;
+    fireEvent.click(within(section).getByRole('button', { name: 'Add folder…' }));
+    await within(section).findByText(plain);
+    expect(chooseRequests).toHaveLength(1);
+    expect(chooseRequests[0]?.method).toBe('POST');
+    await waitFor(() => expect(repoRequests.length).toBeGreaterThan(beforeAdd));
+
+    const beforeRemove = repoRequests.length;
+    fireEvent.click(screen.getByRole('button', { name: `Remove ${plain}` }));
+    await waitFor(() => expect(within(section).queryByText(plain)).toBeNull());
+    expect(removeRequests).toHaveLength(1);
+    expect(removeRequests[0]?.method).toBe('DELETE');
+    expect(JSON.parse(String(removeRequests[0]?.body))).toEqual({ folder: plain });
+    await waitFor(() => expect(repoRequests.length).toBeGreaterThan(beforeRemove));
+  });
 });

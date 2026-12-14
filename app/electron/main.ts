@@ -372,9 +372,9 @@ async function startServerOrExit(dataDir: string, staticDir: string): Promise<Ru
         openNativeDialogs += 1;
         try {
           const selected = await dialog.showOpenDialog(window, {
-            title: 'Allow a workspace folder',
-            message: 'The implementer can run in repositories under the selected folder.',
-            properties: ['openDirectory'],
+            title: 'Choose a workspace folder',
+            message: 'Choose a Git repository, workspace folder, or parent folder containing repositories.',
+            properties: ['openDirectory', 'createDirectory'],
           });
           return selected.canceled ? null : selected.filePaths[0] ?? null;
         } finally {

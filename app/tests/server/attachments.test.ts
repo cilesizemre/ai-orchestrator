@@ -250,6 +250,27 @@ describe('prepareAttachments', () => {
     expect(excludeText).toContain('.ai-attachments/');
   });
 
+  it('copies file attachments inside a plain non-Git folder without creating a .git directory', async () => {
+    const root = makeTempDir('attach-plain-');
+    const checkout = path.join(root, 'plain-checkout');
+    const attachDir = path.join(root, 'attachments');
+    fs.mkdirSync(checkout, { recursive: true });
+    const binary = path.join(root, 'data.bin');
+    fs.writeFileSync(binary, Buffer.from([0x00, 0xff, 0x01, 0xfe]));
+
+    const res = await prepareAttachments({
+      sessionId: 'sess-plain',
+      checkoutPath: checkout,
+      attachmentsDir: attachDir,
+      getPath,
+      attachments: [{ name: 'data.bin', mimeType: 'application/octet-stream', size: 4, path: binary }],
+    });
+
+    expect(res.refs[0]?.copiedToCheckout).toBe(path.join('.ai-attachments', 'sess-plain', 'data.bin'));
+    expect(fs.existsSync(path.join(checkout, '.ai-attachments', 'sess-plain', 'data.bin'))).toBe(true);
+    expect(fs.existsSync(path.join(checkout, '.git'))).toBe(false);
+  });
+
   it('refuses a path attachment over 50 MB before reading any of it', async () => {
     const root = makeTempDir('attach-huge-');
     const checkout = path.join(root, 'repo');

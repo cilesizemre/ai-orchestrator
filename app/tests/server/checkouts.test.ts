@@ -133,6 +133,39 @@ describe('resolveCheckout', () => {
     });
   });
 
+  it('resolves an allowed plain non-Git folder as a current checkout with an empty branch', async () => {
+    const plainDir = path.join(rootDir, 'plain-folder');
+    await fs.mkdir(plainDir, { recursive: true });
+
+    const checkout = await resolveCheckout({
+      repo: plainDir,
+      choice: { kind: 'current' },
+      roots: [rootDir],
+      liveSessions: [],
+    });
+    expect(checkout).toEqual({ kind: 'current', path: plainDir, branch: '' });
+
+    await expect(
+      resolveCheckout({
+        repo: plainDir,
+        choice: { kind: 'worktree', slug: 'no-git' },
+        roots: [rootDir],
+        liveSessions: [],
+      }),
+    ).rejects.toThrow(`Cannot create a worktree because ${plainDir} is not a git repository`);
+
+    const outsidePlain = path.join(outsideDir, 'plain-outside');
+    await fs.mkdir(outsidePlain, { recursive: true });
+    await expect(
+      resolveCheckout({
+        repo: outsidePlain,
+        choice: { kind: 'current' },
+        roots: [rootDir],
+        liveSessions: [],
+      }),
+    ).rejects.toThrow('is not under an allowed root');
+  });
+
   it('creates a worktree on ai/<slug> under <repo parent>/.ai-worktrees/<repo>-<slug>', async () => {
     const checkout = await resolveCheckout({
       repo: repoDir,

@@ -617,4 +617,74 @@ describe('New Session repository setup', () => {
     expect(screen.queryByRole('button', { name: 'Use old-2' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Use new-2' })).toBeTruthy();
   });
+
+  it('starts in a plain folder chosen from the repository dropdown and preserves the draft', async () => {
+    const plain: RepoInfo = {
+      path: '/tmp/plain-folder', root: '/tmp/plain-folder', name: 'plain-folder',
+      branch: '', dirty: 0, isGitRepo: false, worktreeAllowed: false,
+    };
+    const fetch = mockRequests(async () => respond({}), () => respond({ routes: [], warnings: [] }), [repo]);
+    const usualRequests = fetch.getMockImplementation()!;
+    const chooseRequests: Array<RequestInit | undefined> = [];
+    fetch.mockImplementation(async (url, options) => {
+      if (url === '/api/repos/setup') return respond({ rootsFile: '/fixture/roots', canChooseFolder: true, roots: ['/tmp'] });
+      if (url === '/api/repos/choose-folder') {
+        chooseRequests.push(options);
+        return respond({ folder: plain.path, repos: [repo, plain], roots: ['/tmp', plain.path] });
+      }
+      return usualRequests(url, options);
+    });
+    const send = vi.spyOn(wsClient, 'send').mockReturnValue('request-id');
+    renderNewSession();
+    await screen.findByLabelText('Coordinator model');
+
+    const prompt = screen.getByRole('textbox', { name: 'What should we do?' });
+    fireEvent.change(prompt, { target: { value: 'Work in a plain folder' } });
+    const selection = screen.getByLabelText('Repository') as HTMLSelectElement;
+    expect(await within(selection).findByRole('option', { name: 'Choose folder…' })).toBeTruthy();
+    fireEvent.change(selection, { target: { value: '__choose_folder__' } });
+    await waitFor(() => expect(chooseRequests).toHaveLength(1));
+    expect(chooseRequests[0]?.method).toBe('POST');
+    await waitFor(() => expect(selection.value).toBe(plain.path));
+    expect(within(selection).getByRole('option', { name: 'plain-folder (folder)' })).toBeTruthy();
+    const checkout = screen.getByLabelText('Checkout') as HTMLSelectElement;
+    expect(checkout.value).toBe('current');
+    expect(within(checkout).getByRole('option', { name: 'Current folder' })).toBeTruthy();
+    const newWorktree = screen.getByRole('option', { name: 'New worktree' }) as HTMLOptionElement;
+    expect(newWorktree.disabled).toBe(true);
+    expect(document.getElementById(checkout.getAttribute('aria-describedby') ?? '')?.textContent).toContain('This folder is not a Git repository.');
+    expect((screen.getByRole('textbox', { name: 'What should we do?' }) as HTMLTextAreaElement).value).toBe('Work in a plain folder');
+
+    const start = screen.getByRole('button', { name: '⏎ Start' }) as HTMLButtonElement;
+    await waitFor(() => expect(start.disabled).toBe(false));
+    fireEvent.click(start);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'session.create', repo: plain.path, choice: { kind: 'current' }, prompt: 'Work in a plain folder',
+    }));
+
+    fireEvent.change(selection, { target: { value: repo.path } });
+    expect((screen.getByRole('option', { name: 'New worktree' }) as HTMLOptionElement).disabled).toBe(false);
+  });
+
+  it('keeps the current repository and draft when choosing a folder fails', async () => {
+    const fetch = mockRequests(async () => respond({}), () => respond({ routes: [], warnings: [] }), [repo]);
+    const usualRequests = fetch.getMockImplementation()!;
+    fetch.mockImplementation(async (url, options) => {
+      if (url === '/api/repos/setup') return respond({ rootsFile: '/fixture/roots', canChooseFolder: true, roots: ['/tmp'] });
+      if (url === '/api/repos/choose-folder') return respond({ error: 'No folder was chosen.' }, 400);
+      return usualRequests(url, options);
+    });
+    renderNewSession();
+    await screen.findByLabelText('Coordinator model');
+
+    const prompt = screen.getByRole('textbox', { name: 'What should we do?' });
+    fireEvent.change(prompt, { target: { value: 'Keep this draft' } });
+    const selection = screen.getByLabelText('Repository') as HTMLSelectElement;
+    await within(selection).findByRole('option', { name: 'Choose folder…' });
+    fireEvent.change(selection, { target: { value: '__choose_folder__' } });
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe('No folder was chosen.');
+    expect(selection.value).toBe(repo.path);
+    expect((screen.getByRole('textbox', { name: 'What should we do?' }) as HTMLTextAreaElement).value).toBe('Keep this draft');
+  });
 });

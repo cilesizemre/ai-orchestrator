@@ -123,7 +123,7 @@ export function UsageView() {
         return response.json() as Promise<RepoInfo[]>;
       })
       .then((repos) => {
-        if (!controller.signal.aborted) setOptions({ repos });
+        if (!controller.signal.aborted) setOptions({ repos: repos.filter((entry) => entry.isGitRepo !== false) });
       })
       .catch(() => {
         if (!controller.signal.aborted) setOptions({ error: 'Could not load repositories.' });

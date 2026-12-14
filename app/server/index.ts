@@ -761,7 +761,7 @@ async function startLockedServer(opts: StartServerOptions, serverLock: ServerLoc
   });
 
   registerRepoRoutes(app, {
-    rootsFile, homeDir: rootsHome, listRepos,
+    rootsFile, homeDir: rootsHome, listRepos, loadRoots,
     isDiscoveredRepo: async (repo) => (await discoverRepoPaths(await loadRoots())).some((entry) => entry.path === repo),
     chooseFolder: opts.chooseFolder,
     getPort: () => boundPort,

@@ -13,6 +13,7 @@ import { StagesView } from './StagesView.js';
 import { SubscriptionsSettings } from './SubscriptionsSettings.js';
 import { ToggleSwitch } from './ToggleSwitch.js';
 import { UsageView } from './UsageView.js';
+import { WorkspaceRootsSettings } from './WorkspaceRootsSettings.js';
 import { SETTINGS_TABS, type SettingsTab } from './settingsNavigation.js';
 
 export { settingsTabFromHash, type SettingsTab } from './settingsNavigation.js';
@@ -69,6 +70,7 @@ const TAB_KEY_STEPS: Readonly<Record<string, number>> = {
 function GeneralSettings() {
   const settings = useAppStore((state) => state.settings);
   const updateSettings = useAppStore((state) => state.updateSettings);
+  const [rootsVersion, setRootsVersion] = useState(0);
 
   const theme: Theme = settings?.theme ?? 'dark';
   const sessionActionPrefs = settings?.sessionActionPrefs;
@@ -145,7 +147,8 @@ function GeneralSettings() {
           </button>
         </div>
       </section>
-      <SetupCheck />
+      <WorkspaceRootsSettings onRootsChange={() => setRootsVersion((version) => version + 1)} />
+      <SetupCheck refreshKey={rootsVersion} />
     </div>
   );
 }

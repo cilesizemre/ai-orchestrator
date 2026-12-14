@@ -64,7 +64,7 @@ describe('repository setup routes', () => {
     const rootsFile = path.join(directory, 'custom roots');
     server = await startServer({ ...options, baseEnv: { HOME: homeDir, AI_ORCHESTRATOR_ROOTS_FILE: rootsFile } });
     expect((await request('/setup', {}, false)).status).toBe(401);
-    expect(await (await request('/setup')).json()).toEqual({ rootsFile, canChooseFolder: false });
+    expect(await (await request('/setup')).json()).toEqual({ rootsFile, canChooseFolder: false, roots: [] });
     expect((await pick(url())).status).toBe(404);
     await expect(fs.access(rootsFile)).rejects.toMatchObject({ code: 'ENOENT' });
   });
@@ -81,7 +81,7 @@ describe('repository setup routes', () => {
     const chooser = vi.fn<() => Promise<string | null>>().mockResolvedValue(null);
     server = await startServer({ ...options, chooseFolder: chooser });
 
-    expect(await (await request('/setup')).json()).toEqual({ rootsFile, canChooseFolder: true });
+    expect(await (await request('/setup')).json()).toEqual({ rootsFile, canChooseFolder: true, roots: [] });
     expect((await pick(url(), {}, false)).status).toBe(401);
     expect((await pick()).status).toBe(403);
     expect((await pick('https://elsewhere.test')).status).toBe(403);
@@ -93,11 +93,69 @@ describe('repository setup routes', () => {
     chooser.mockResolvedValue(alias);
     const response = await pick(url());
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ folder: repo, repos: [{ path: repo, root: repo }] });
+    expect(await response.json()).toMatchObject({ folder: repo, repos: [{ path: repo, root: repo, isGitRepo: true }], roots: [repo] });
     expect(await (await request('')).json()).toMatchObject([{ path: repo }]);
     expect((await pick(url())).status).toBe(200);
     expect(await fs.readlink(rootsFile)).toBe(rootsTarget);
     expect(await fs.readFile(rootsTarget, 'utf8')).toBe(`${existing}\r\n${repo}\r\n`);
+  });
+
+  it('chooses a plain non-Git folder, then removes roots preserving comments, CRLF, symlink, and mode', async () => {
+    const rootsFile = defaultRootsFile(homeDir);
+    const rootsTarget = path.join(directory, 'actual roots');
+    const plain = path.join(directory, 'plain folder');
+    await fs.mkdir(plain, { recursive: true });
+    await fs.mkdir(path.dirname(rootsFile), { recursive: true });
+    await fs.writeFile(rootsTarget, `# saved roots\r\n${repo}\r\n`);
+    await fs.chmod(rootsTarget, 0o600);
+    await fs.symlink(rootsTarget, rootsFile);
+    const chooser = vi.fn<() => Promise<string | null>>().mockResolvedValue(plain);
+    server = await startServer({ ...options, chooseFolder: chooser });
+
+    const picked = await pick(url());
+    expect(picked.status).toBe(200);
+    expect(await picked.json()).toMatchObject({
+      folder: plain,
+      repos: [
+        { path: plain, name: 'plain folder', branch: '', dirty: 0, root: plain, worktreeAllowed: false, isGitRepo: false },
+        { path: repo, isGitRepo: true },
+      ],
+      roots: [repo, plain],
+    });
+    expect(await fs.readFile(rootsTarget, 'utf8')).toBe(`# saved roots\r\n${repo}\r\n${plain}\r\n`);
+
+    const remove = (body: unknown, origin?: string, authenticated = true) => request('/roots', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json', ...(origin ? { Origin: origin } : {}) },
+      body: JSON.stringify(body),
+    }, authenticated);
+
+    expect((await remove({ folder: repo }, url(), false)).status).toBe(401);
+    expect((await remove({ folder: repo })).status).toBe(403);
+    expect((await remove({ folder: repo }, 'https://elsewhere.test')).status).toBe(403);
+    expect((await remove({}, url())).status).toBe(400);
+    expect((await remove({ folder: '' }, url())).status).toBe(400);
+    expect((await remove({ folder: repo, other: true }, url())).status).toBe(400);
+    expect((await remove({ folder: 'relative/path' }, url())).status).toBe(400);
+    expect(await fs.readFile(rootsTarget, 'utf8')).toBe(`# saved roots\r\n${repo}\r\n${plain}\r\n`);
+
+    const missing = await remove({ folder: path.join(directory, 'missing-folder') }, url());
+    expect(missing.status).toBe(200);
+    expect(await missing.json()).toMatchObject({ roots: [repo, plain] });
+    expect(await fs.readFile(rootsTarget, 'utf8')).toBe(`# saved roots\r\n${repo}\r\n${plain}\r\n`);
+
+    const removed = await remove({ folder: repo }, url());
+    expect(removed.status).toBe(200);
+    expect(await removed.json()).toMatchObject({
+      roots: [plain],
+      repos: [{ path: plain, isGitRepo: false }],
+    });
+    expect(await fs.readlink(rootsFile)).toBe(rootsTarget);
+    expect(await fs.readFile(rootsTarget, 'utf8')).toBe(`# saved roots\r\n${plain}\r\n`);
+    expect((await fs.stat(rootsTarget)).mode & 0o777).toBe(0o600);
+
+    const slugResponse = await request('/worktree-slug?' + new URLSearchParams({ repo: plain, slug: 'fix-bug' }));
+    expect(slugResponse.status).toBe(400);
   });
 
   it('serializes additions, rejects incompatible paths and keeps existing roots intact', async () => {

@@ -133,6 +133,7 @@ describe('repo discovery and roots', () => {
       dirty: 1,
       root: root1,
       worktreeAllowed: true,
+      isGitRepo: true,
     });
     expect(byName.get('repo-b')).toEqual({
       path: path.join(root1, 'group', 'repo-b'),
@@ -141,6 +142,7 @@ describe('repo discovery and roots', () => {
       dirty: 0,
       root: root1,
       worktreeAllowed: true,
+      isGitRepo: true,
     });
     expect(byName.get('repo-c')).toEqual({
       path: path.join(root1, 'd1', 'd2', 'repo-c'),
@@ -149,6 +151,7 @@ describe('repo discovery and roots', () => {
       dirty: 0,
       root: root1,
       worktreeAllowed: true,
+      isGitRepo: true,
     });
     expect(byName.get('repo-d')).toEqual({
       path: path.join(root2, 'repo-d'),
@@ -157,6 +160,7 @@ describe('repo discovery and roots', () => {
       dirty: 0,
       root: root2,
       worktreeAllowed: true,
+      isGitRepo: true,
     });
   });
 
@@ -171,7 +175,54 @@ describe('repo discovery and roots', () => {
     await fs.mkdir(outside);
     await fs.symlink(outside, path.join(group, '.ai-worktrees'), 'dir');
     expect(await discoverRepos([group])).toMatchObject([{ path: repo, worktreeAllowed: false }]);
-    expect(await discoverRepos([group, outside])).toMatchObject([{ path: repo, worktreeAllowed: true }]);
+    expect(await discoverRepos([group, outside])).toMatchObject([
+      { path: repo, worktreeAllowed: true },
+      { path: outside, isGitRepo: false },
+    ]);
+  });
+
+  it('lists plain non-Git roots and skips parent roots that contain Git repos', async () => {
+    const plainRoot = path.join(tempDir, 'plain-root');
+    await fs.mkdir(path.join(plainRoot, 'notes'), { recursive: true });
+    expect(await discoverRepos([plainRoot])).toEqual([{
+      path: plainRoot,
+      name: 'plain-root',
+      branch: '',
+      dirty: 0,
+      root: plainRoot,
+      worktreeAllowed: false,
+      isGitRepo: false,
+    }]);
+
+    const mixed = path.join(tempDir, 'mixed-root');
+    const nested = path.join(mixed, 'nested');
+    const plainSub = path.join(mixed, 'plain-sub');
+    await initGitRepo(nested);
+    await fs.mkdir(plainSub, { recursive: true });
+
+    const repos = await discoverRepos([mixed, plainSub]);
+    expect(repos).toEqual([
+      {
+        path: nested,
+        name: 'nested',
+        branch: 'main',
+        dirty: 0,
+        root: mixed,
+        worktreeAllowed: true,
+        isGitRepo: true,
+      },
+      {
+        path: plainSub,
+        name: 'plain-sub',
+        branch: '',
+        dirty: 0,
+        root: plainSub,
+        worktreeAllowed: false,
+        isGitRepo: false,
+      },
+    ]);
+    expect(repos.some((entry) => entry.path === mixed)).toBe(false);
+    expect((await discoverRepos([root1])).some((entry) => entry.path === root1)).toBe(false);
   });
 
   it('serves GET /api/repos over HTTP', async () => {

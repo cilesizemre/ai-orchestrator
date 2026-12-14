@@ -108,7 +108,7 @@ function CheckAction({ repo, team, onResult }: { repo: string; team?: Team | nul
   );
 }
 
-export function SetupCheck() {
+export function SetupCheck({ refreshKey = 0 }: { refreshKey?: number } = {}) {
   const lastRepo = useAppStore((state) => state.settings?.lastRepo);
   const active = useAppStore((state) => state.activeSessionId ? state.sessions[state.activeSessionId] : undefined);
   const [repos, setRepos] = useState<RepoInfo[] | null>(null);
@@ -118,16 +118,19 @@ export function SetupCheck() {
 
   useEffect(() => {
     const controller = new AbortController();
-    void fetch('/api/repos', { signal: controller.signal }).then(async (response) => {
+    void fetch('/api/repos', { cache: 'no-store', signal: controller.signal }).then(async (response) => {
       if (!response.ok) throw new Error('Could not load repositories.');
       const loaded: unknown = await response.json();
       if (!Array.isArray(loaded)) throw new Error('Could not load repositories.');
-      if (!controller.signal.aborted) setRepos(loaded as RepoInfo[]);
+      if (!controller.signal.aborted) {
+        setRepoError(false);
+        setRepos((loaded as RepoInfo[]).filter((entry) => entry.isGitRepo !== false));
+      }
     }).catch(() => {
       if (!controller.signal.aborted) setRepoError(true);
     });
     return () => controller.abort();
-  }, []);
+  }, [refreshKey]);
 
   const repo = [selection, active?.repo, lastRepo].find((path) => repos?.some((entry) => entry.path === path))
     ?? repos?.[0]?.path ?? '';

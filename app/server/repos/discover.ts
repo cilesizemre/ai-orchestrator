@@ -23,15 +23,17 @@ async function walkDir(
   depth: number,
   seen: Set<string>,
   found: DiscoveredPath[],
-): Promise<void> {
+): Promise<boolean> {
   let entries: Dirent[];
   try {
     entries = await fs.readdir(dir, { withFileTypes: true });
   } catch {
-    return;
+    return false;
   }
 
+  let foundGit = false;
   if (entries.some((entry) => entry.name === '.git')) {
+    foundGit = true;
     let realPath = dir;
     try {
       realPath = await fs.realpath(dir);
@@ -45,7 +47,7 @@ async function walkDir(
   }
 
   if (depth >= MAX_DEPTH) {
-    return;
+    return foundGit;
   }
 
   for (const entry of entries) {
@@ -55,8 +57,11 @@ async function walkDir(
     if (entry.name === 'node_modules' || entry.name.startsWith('.')) {
       continue;
     }
-    await walkDir(path.join(dir, entry.name), root, depth + 1, seen, found);
+    if (await walkDir(path.join(dir, entry.name), root, depth + 1, seen, found)) {
+      foundGit = true;
+    }
   }
+  return foundGit;
 }
 
 async function inspectRepo(repoPath: string, root: string, allowedRoots: string[]): Promise<RepoInfo> {
@@ -113,6 +118,7 @@ async function inspectRepo(repoPath: string, root: string, allowedRoots: string[
     dirty,
     root,
     worktreeAllowed: await isWorktreeDirectoryAllowed(repoPath, allowedRoots),
+    isGitRepo: true,
   };
 }
 
@@ -133,8 +139,19 @@ export async function discoverRepoPaths(roots: string[]): Promise<DiscoveredPath
 
 export async function discoverRepos(roots: string[]): Promise<RepoInfo[]> {
   const allowedRoots = await resolveAllowedRoots(roots);
-  const found = await findRepoPaths(allowedRoots);
-  const results: RepoInfo[] = new Array<RepoInfo>(found.length);
+  const seen = new Set<string>();
+  const found: DiscoveredPath[] = [];
+  const plainRoots: string[] = [];
+
+  for (const root of allowedRoots) {
+    const hasGitRepo = await walkDir(root, root, 0, seen, found);
+    if (!hasGitRepo && !seen.has(root)) {
+      seen.add(root);
+      plainRoots.push(root);
+    }
+  }
+
+  const results: RepoInfo[] = new Array<RepoInfo>(found.length + plainRoots.length);
   let cursor = 0;
 
   const workers = Array.from({ length: Math.min(CONCURRENCY, found.length) }, async () => {
@@ -149,6 +166,19 @@ export async function discoverRepos(roots: string[]): Promise<RepoInfo[]> {
   });
 
   await Promise.all(workers);
+
+  plainRoots.forEach((root, index) => {
+    results[found.length + index] = {
+      path: root,
+      name: path.basename(root),
+      branch: '',
+      dirty: 0,
+      root,
+      worktreeAllowed: false,
+      isGitRepo: false,
+    };
+  });
+
   results.sort((a, b) => a.path.localeCompare(b.path));
   return results;
 }

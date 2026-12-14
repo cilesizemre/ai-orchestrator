@@ -393,7 +393,7 @@ export async function downscaleImageWithSips(
 }
 
 export async function ensureAiAttachmentsExcluded(checkoutPath: string, env: NodeJS.ProcessEnv): Promise<void> {
-  let gitCommonDir = path.join(checkoutPath, '.git');
+  let gitCommonDir: string;
   try {
     const { stdout } = await execFileAsync(
       'git',
@@ -401,10 +401,12 @@ export async function ensureAiAttachmentsExcluded(checkoutPath: string, env: Nod
       { shell: false, env, timeout: GIT_TIMEOUT_MS },
     );
     const trimmed = stdout.trim();
-    if (trimmed) {
-      gitCommonDir = trimmed;
+    if (!trimmed) {
+      return;
     }
+    gitCommonDir = trimmed;
   } catch {
+    return;
   }
 
   const infoDir = path.join(gitCommonDir, 'info');

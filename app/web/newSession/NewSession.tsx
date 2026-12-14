@@ -10,6 +10,7 @@ import {
   type KeyboardEvent,
 } from 'react';
 import type { Catalog } from '../../shared/catalog.js';
+import type { RepoFolderSelection, RepoSetup } from '../../shared/repoSetup.js';
 import type { CheckoutChoice, PreflightResult, RepoInfo, SessionProfile, SettingsPatch, Team } from '../../shared/types.js';
 import { AttachmentChips } from '../chat/AttachmentChips.js';
 import {
@@ -79,6 +80,9 @@ export function NewSession({ rightOpen, onToggleRight, onSessionCreated, onTeamP
   const [prompt, setPrompt] = useState('');
   const [repos, setRepos] = useState<RepoInfo[]>([]);
   const [reposLoading, setReposLoading] = useState(true);
+  const [repoSetup, setRepoSetup] = useState<RepoSetup | null>(null);
+  const [choosingFolder, setChoosingFolder] = useState(false);
+  const [folderError, setFolderError] = useState<string | null>(null);
   const [selectedRepo, setSelectedRepo] = useState('');
   const [requestedChoice, setChoice] = useState<CheckoutChoice>({ kind: 'worktree' });
   const [slugRevision, setSlugRevision] = useState(0);
@@ -118,7 +122,9 @@ export function NewSession({ rightOpen, onToggleRight, onSessionCreated, onTeamP
     () => repos.find((repo) => repo.path === selectedRepo),
     [repos, selectedRepo],
   );
-  const worktreeUnavailable = selectedRepoInfo?.worktreeAllowed === false;
+  const isPlainFolder = selectedRepoInfo?.isGitRepo === false;
+  const worktreeUnavailable = isPlainFolder || selectedRepoInfo?.worktreeAllowed === false;
+  const gitRepos = useMemo(() => repos.filter((repo) => repo.isGitRepo !== false), [repos]);
   const choice: CheckoutChoice = worktreeUnavailable ? { kind: 'current' } : requestedChoice;
   const repoPath = selectedRepoInfo?.path ?? '';
   const rememberedTeam = useMemo(() => settings && catalog && repoPath ? teamForRepo(settings, repoPath, catalog) : null,
@@ -245,6 +251,18 @@ export function NewSession({ rightOpen, onToggleRight, onSessionCreated, onTeamP
             return;
           }
           setReposLoading(false);
+        }),
+      fetch('/api/repos/setup', { signal: controller.signal })
+        .then(async (res) => {
+          if (!res.ok) {
+            return;
+          }
+          const body = (await res.json().catch(() => null)) as RepoSetup | null;
+          if (body && typeof body.rootsFile === 'string' && typeof body.canChooseFolder === 'boolean') {
+            setRepoSetup(body);
+          }
+        })
+        .catch(() => {
         }),
     ]);
 
@@ -374,12 +392,50 @@ export function NewSession({ rightOpen, onToggleRight, onSessionCreated, onTeamP
 
   const updateRepositories = (updated: RepoInfo[], addedFolder?: string): void => {
     setRepos(updated);
-    const preferredRepo = addedFolder
-      ? updated.find((repo) => repo.path === addedFolder)
-      : updated.find((repo) => repo.path === settings?.lastRepo) ?? updated[0];
-    if (preferredRepo && preferredRepo.path === preferredRepo.root) {
+    let preferredRepo: RepoInfo | undefined;
+    if (addedFolder) {
+      const prefix = addedFolder.endsWith('/') ? addedFolder : `${addedFolder}/`;
+      preferredRepo = updated.find((repo) => repo.path === addedFolder) ??
+        updated.find((repo) => repo.root === addedFolder || repo.path.startsWith(prefix));
+    } else {
+      preferredRepo = updated.find((repo) => repo.path === settings?.lastRepo) ?? updated[0];
+    }
+    if (preferredRepo) {
       setSelectedRepo(preferredRepo.path);
       repoTouchedRef.current = true;
+      setEditedTeam(null);
+      setSubmitError(null);
+      setFolderError(null);
+      queuedStartRef.current = null;
+    }
+  };
+
+  const handleChooseFolder = async (): Promise<void> => {
+    if (choosingFolder || submitting) {
+      return;
+    }
+    setChoosingFolder(true);
+    setFolderError(null);
+    try {
+      const response = await fetch('/api/repos/choose-folder', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null) as { error?: string } | null;
+        throw new Error(body?.error ?? 'Could not add the workspace folder.');
+      }
+      const selection = await response.json() as RepoFolderSelection;
+      if ('repos' in selection) {
+        updateRepositories(selection.repos, selection.folder);
+        const nextRoots = selection.roots;
+        if (Array.isArray(nextRoots)) {
+          setRepoSetup((setup) => setup ? { ...setup, roots: nextRoots } : setup);
+        }
+      }
+    } catch (error) {
+      setFolderError(error instanceof Error ? error.message : 'Could not add the workspace folder.');
+    } finally {
+      setChoosingFolder(false);
     }
   };
 
@@ -669,11 +725,15 @@ export function NewSession({ rightOpen, onToggleRight, onSessionCreated, onTeamP
                 repos={repos}
                 value={selectedRepo}
                 loading={reposLoading}
+                canChooseFolder={repoSetup?.canChooseFolder}
+                choosingFolder={choosingFolder}
                 onChange={handleRepoChange}
+                onChooseFolder={() => void handleChooseFolder()}
               />
               <CheckoutPicker
                 value={choice}
                 currentBranch={selectedRepoInfo?.branch}
+                isPlainFolder={isPlainFolder}
                 worktreeHintId={worktreeUnavailable ? worktreeHintId : undefined}
                 slugPreview={slugPreview}
                 slugProblemId={invalidSlug || suggestion ? slugProblemId : undefined}
@@ -696,9 +756,12 @@ export function NewSession({ rightOpen, onToggleRight, onSessionCreated, onTeamP
             </div>
             {worktreeUnavailable && (
               <p id={worktreeHintId} className="mt-2 text-[12px] text-muted">
-                To enable new worktrees, add the worktree folder or its parent to your allowed workspace roots.
+                {isPlainFolder
+                  ? 'This folder is not a Git repository. The coordinator can work here, but Git worktrees and implementer stages require a Git repository.'
+                  : 'To enable new worktrees, add the worktree folder or its parent to your allowed workspace roots.'}
               </p>
             )}
+            {folderError && <p role="alert" className="mt-2 text-[12px] text-err">{folderError}</p>}
             {startReason && <p id={startReasonId} className="mt-2 text-[12px] text-muted">{startReason}</p>}
             {invalidSlug && (
               <p id={slugProblemId} role="status" className="mt-2 text-[12px] text-warn">
@@ -757,7 +820,7 @@ export function NewSession({ rightOpen, onToggleRight, onSessionCreated, onTeamP
             </div>
           )}
 
-          <FirstRunSetupCheck repo={selectedRepo} hasRepos={repos.length > 0} reposLoading={reposLoading} team={team} />
+          <FirstRunSetupCheck repo={isPlainFolder ? '' : selectedRepo} hasRepos={gitRepos.length > 0} reposLoading={reposLoading} team={team} />
 
           {repoPath && (
             <section aria-label="Session setup" className="w-full rounded-[12px] border border-line2 bg-panel">
