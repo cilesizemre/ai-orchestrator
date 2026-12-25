@@ -1,7 +1,8 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { copyImageElement } from '../../web/chat/clipboard.js';
 import { ImageLightbox } from '../../web/chat/ImageLightbox.js';
+import { TEST_AUTH_TOKEN } from './authTokenSetup.js';
 
 vi.mock('../../web/chat/clipboard.js', () => ({
   copyImageElement: vi.fn(),
@@ -23,6 +24,8 @@ function selectText(text: string): void {
 beforeEach(() => {
   copyImageMock.mockReset();
   copyImageMock.mockResolvedValue(undefined);
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+    new Response(new Blob(['png'], { type: 'image/png' }), { status: 200 }));
 });
 
 afterEach(() => {
@@ -32,11 +35,16 @@ afterEach(() => {
 });
 
 describe('ImageLightbox', () => {
-  it('renders the image with Copy and Close buttons', () => {
+  it('renders the image with Copy and Close buttons', async () => {
     renderLightbox();
 
     expect(screen.getByRole('dialog', { name: 'shot.png' })).toBeTruthy();
-    expect(screen.getByRole('img', { name: 'shot.png' }).getAttribute('src')).toBe(IMAGE.src);
+    await waitFor(() => {
+      expect(screen.getByRole('img', { name: 'shot.png' }).getAttribute('src')).toMatch(/^blob:/);
+    });
+    expect(globalThis.fetch).toHaveBeenCalledWith(IMAGE.src, expect.objectContaining({
+      headers: { Authorization: `Bearer ${TEST_AUTH_TOKEN}` },
+    }));
     expect(screen.getByTestId('lightbox-copy').textContent).toBe('Copy');
     expect(screen.getByRole('button', { name: 'Copy image' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Close preview' })).toBeTruthy();

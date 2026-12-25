@@ -1,3 +1,5 @@
+import { apiFetch } from '../state/serverAuth.js';
+
 // Match ASCII control characters and DEL.
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 
@@ -75,6 +77,10 @@ export function isAppOriginUrl(url: string): boolean {
   }
 }
 
+export function appOriginHref(url: string): string {
+  return new URL(url, window.location.href).href;
+}
+
 export function shouldInterceptLinkClick(href: string): boolean {
   return isFileHref(href) || (typeof window !== 'undefined' && Boolean(window.aiOrchestrator?.openLink));
 }
@@ -95,7 +101,7 @@ export async function openChatLink(href: string): Promise<OpenChatLinkResult> {
 
   if (isFileHref(safeHref)) {
     try {
-      const res = await fetch('/api/open-file', {
+      const res = await apiFetch('/api/open-file', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: safeHref }),

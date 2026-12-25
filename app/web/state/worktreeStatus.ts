@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import type { WorktreeStatus } from '../../shared/types.js';
+import { apiFetch } from './serverAuth.js';
 
 const REFRESH_MS = 5_000;
 const REQUEST_TIMEOUT_MS = 10_000;
 
 export async function requestWorktreeStatus(sessionId: string, signal?: AbortSignal): Promise<WorktreeStatus> {
-  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/worktree-status`, {
+  const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/worktree-status`, {
     cache: 'no-store',
     signal,
   });

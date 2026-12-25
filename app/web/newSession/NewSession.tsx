@@ -40,6 +40,7 @@ import {
 } from './teamSelection.js';
 import { isValidWorktreeSlug, slugBase } from '../../shared/slug.js';
 import { useWorktreeSlugPreview } from './worktreeSlug.js';
+import { apiFetch } from '../state/serverAuth.js';
 
 export interface NewSessionProps {
   rightOpen: boolean;
@@ -216,7 +217,7 @@ export function NewSession({ rightOpen, onToggleRight, onSessionCreated, onTeamP
     setReposLoading(true);
 
     void Promise.all([
-      fetch('/api/catalog', { signal: controller.signal })
+      apiFetch('/api/catalog', { signal: controller.signal })
         .then(async (res) => {
           if (!res.ok) {
             const body = (await res.json().catch(() => null)) as { error?: string } | null;
@@ -234,7 +235,7 @@ export function NewSession({ rightOpen, onToggleRight, onSessionCreated, onTeamP
           }
           setCatalogError(err instanceof Error ? err.message : 'Failed to load model catalog');
         }),
-      fetch('/api/repos', { signal: controller.signal })
+      apiFetch('/api/repos', { signal: controller.signal })
         .then(async (res) => {
           if (!res.ok) {
             return [] as RepoInfo[];
@@ -251,7 +252,7 @@ export function NewSession({ rightOpen, onToggleRight, onSessionCreated, onTeamP
           }
           setReposLoading(false);
         }),
-      fetch('/api/repos/setup', { signal: controller.signal })
+      apiFetch('/api/repos/setup', { signal: controller.signal })
         .then(async (res) => {
           if (!res.ok) {
             return;
@@ -297,7 +298,7 @@ export function NewSession({ rightOpen, onToggleRight, onSessionCreated, onTeamP
     }
     const controller = new AbortController();
 
-    void fetch(`/api/subscriptions/${encodeURIComponent(coordinatorSubscriptionId)}/preflight`, {
+    void apiFetch(`/api/subscriptions/${encodeURIComponent(coordinatorSubscriptionId)}/preflight`, {
       signal: controller.signal,
     })
       .then(async (res) => {
@@ -373,7 +374,7 @@ export function NewSession({ rightOpen, onToggleRight, onSessionCreated, onTeamP
     setChoosingFolder(true);
     setFolderError(null);
     try {
-      const response = await fetch('/api/repos/choose-folder', {
+      const response = await apiFetch('/api/repos/choose-folder', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
       });
       if (!response.ok) {

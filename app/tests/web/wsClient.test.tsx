@@ -3,13 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppBanners, SESSION_EXPIRED_TEXT } from '../../web/layout/AppBanners.js';
 import { useAppStore } from '../../web/state/store.js';
 import { WsClient, type ConnectionState } from '../../web/state/wsClient.js';
+import { TEST_AUTH_TOKEN } from './authTokenSetup.js';
 
 class FakeSocket extends EventTarget {
   static readonly OPEN = 1;
   static instances: FakeSocket[] = [];
   readyState = 0;
 
-  constructor(readonly url: string) {
+  constructor(readonly url: string, readonly protocols?: string[]) {
     super();
     FakeSocket.instances.push(this);
   }
@@ -47,6 +48,7 @@ describe('WsClient reconnects', () => {
     vi.useFakeTimers();
     FakeSocket.instances = [];
     vi.stubGlobal('WebSocket', FakeSocket);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"ok":true}', { status: 200 })));
     client = new WsClient();
     states = [];
     client.onState((state) => states.push(state));
@@ -66,13 +68,34 @@ describe('WsClient reconnects', () => {
     expect(client.isQueued(requestId)).toBe(false);
   });
 
-  it('stops retrying and reports expired on close code 4401', () => {
+  it('sends the token as a WebSocket subprotocol', () => {
     client.connect();
-    latestSocket().serverClose(4401);
-    expect(client.getState()).toBe('expired');
+    expect(latestSocket().protocols).toEqual(['ai-orchestrator', `ai-orchestrator.token.${TEST_AUTH_TOKEN}`]);
+  });
+
+  it('stops retrying and reports expired when the server rejects the token', async () => {
+    const fetchMock = vi.fn(async () => new Response('{"error":"unauthorized"}', { status: 401 }));
+    vi.stubGlobal('fetch', fetchMock);
+    client.connect();
+    latestSocket().serverClose(1006);
+    await vi.waitFor(() => expect(client.getState()).toBe('expired'));
+    expect(fetchMock).toHaveBeenCalledWith('/api/health', { headers: { Authorization: `Bearer ${TEST_AUTH_TOKEN}` } });
     vi.advanceTimersByTime(120_000);
     expect(FakeSocket.instances).toHaveLength(1);
-    expect(states).toEqual(['connecting', 'expired']);
+    expect(states).toEqual(['connecting', 'disconnected', 'expired']);
+  });
+
+  it('keeps retrying when the server cannot be reached', async () => {
+    const fetchMock = vi.fn(async () => {
+      throw new TypeError('Failed to fetch');
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    client.connect();
+    latestSocket().serverClose(1006);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(FakeSocket.instances).toHaveLength(2);
+    expect(client.getState()).toBe('connecting');
   });
 
   it('backs off from 1 s, doubling up to 30 s, and resets after a successful open', () => {

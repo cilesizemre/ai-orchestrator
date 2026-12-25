@@ -313,7 +313,10 @@ async function startLockedServer(opts: StartServerOptions, serverLock: ServerLoc
   app.disable('x-powered-by');
   app.use(setContentSecurityPolicy(() => boundPort));
   app.use(checkHost(() => boundPort));
-  app.use(requireToken(token, () => boundPort));
+  if (opts.staticDir) {
+    app.use(express.static(opts.staticDir));
+  }
+  app.use(requireToken(token));
   app.use(express.json());
 
   const startupBaseEnv = typeof opts.baseEnv === 'function' ? opts.baseEnv() : (opts.baseEnv ?? process.env);
@@ -857,10 +860,6 @@ async function startLockedServer(opts: StartServerOptions, serverLock: ServerLoc
     }
   });
 
-  if (opts.staticDir) {
-    app.use(express.static(opts.staticDir));
-  }
-
   const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
     const status =
       typeof err === 'object' && err !== null && 'status' in err && typeof err.status === 'number'
@@ -1016,7 +1015,7 @@ async function startLockedServer(opts: StartServerOptions, serverLock: ServerLoc
     httpServer.listen(opts.port ?? 0, '127.0.0.1');
   });
 
-  const url = `http://127.0.0.1:${boundPort}/?token=${token}`;
+  const url = `http://127.0.0.1:${boundPort}/#token=${token}`;
   bus.emit('server.ready', { port: boundPort });
 
   const close = async (): Promise<void> => {

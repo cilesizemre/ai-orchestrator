@@ -16,6 +16,7 @@ import type {
 import type { WorkspaceAction, WorkspaceResult } from '../../shared/workspace.js';
 import { fileToDraftAttachment, revokeDraftPreviews, type DraftAttachment } from '../chat/attachments.js';
 import { wsClient, type ClientCommandPayload, type ConnectionState } from './wsClient.js';
+import { apiFetch } from './serverAuth.js';
 
 export interface SettingsSaveError {
   error: string;
@@ -433,7 +434,7 @@ function stageLinksFromEvents(links: Record<string, string> | undefined, events:
 
 async function fetchEventPage(sessionId: string, cursor: string, signal: AbortSignal): Promise<EventPage> {
   const url = '/api/sessions/' + encodeURIComponent(sessionId) + '/events?limit=' + HISTORY_PAGE_SIZE + cursor;
-  const response = await fetch(url, { signal });
+  const response = await apiFetch(url, { signal });
   if (!response.ok) throw new Error('Could not load session events (HTTP ' + response.status + ')');
   return (await response.json()) as EventPage;
 }
@@ -679,7 +680,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const previous = get().stagesById[stageId];
     try {
       const query = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : '';
-      const response = await fetch(`/api/stages/${encodeURIComponent(stageId)}${query}`);
+      const response = await apiFetch(`/api/stages/${encodeURIComponent(stageId)}${query}`);
       if (!response.ok) {
         return null;
       }
@@ -707,7 +708,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const previous = get().stagesById[stageId];
     let result: WorkspaceResult;
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `/api/sessions/${encodeURIComponent(sessionId)}/stages/${encodeURIComponent(stageId)}/workspace`,
         {
           method: 'POST',
@@ -741,7 +742,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const before = get();
     const previousPlan = latestPlans.get(sessionId);
     try {
-      const response = await fetch('/api/sessions/' + encodeURIComponent(sessionId) + '/activity');
+      const response = await apiFetch('/api/sessions/' + encodeURIComponent(sessionId) + '/activity');
       if (!response.ok) return;
       const activity = (await response.json()) as Activity;
       if (activityRequests.get(sessionId) !== request || !activity || !Array.isArray(activity.actors)) return;
@@ -857,7 +858,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     sessionListRequest = request;
     const before = get().sessions;
     try {
-      const response = await fetch('/api/sessions');
+      const response = await apiFetch('/api/sessions');
       if (!response.ok) return;
       const list = (await response.json()) as SessionMeta[];
       if (sessionListRequest !== request || !Array.isArray(list)) return;
@@ -969,7 +970,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   loadSettings: async () => {
     try {
-      const response = await fetch('/api/settings');
+      const response = await apiFetch('/api/settings');
       if (!response.ok) {
         return;
       }
@@ -992,7 +993,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   loadQuota: async () => {
     try {
-      const response = await fetch('/api/quota');
+      const response = await apiFetch('/api/quota');
       if (!response.ok) {
         return;
       }
@@ -1006,7 +1007,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   loadUpdateStatus: async () => {
     try {
-      const response = await fetch('/api/update-status');
+      const response = await apiFetch('/api/update-status');
       if (!response.ok) {
         return;
       }
@@ -1020,7 +1021,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   updateSettings: async (patch) => {
     try {
-      const response = await fetch('/api/settings', {
+      const response = await apiFetch('/api/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(patch),

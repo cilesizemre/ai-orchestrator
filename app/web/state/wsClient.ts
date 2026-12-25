@@ -1,4 +1,5 @@
 import type { ClientCommand, ServerEvent } from '../../shared/protocol.js';
+import { apiFetch, serverWebSocketProtocols } from './serverAuth.js';
 
 export type ConnectionState = 'connecting' | 'connected' | 'disconnected' | 'expired';
 
@@ -7,7 +8,7 @@ export type ClientCommandPayload = DistributiveOmit<ClientCommand, 'requestId'>;
 
 const RETRY_BASE_MS = 1_000;
 const RETRY_MAX_MS = 30_000;
-const UNAUTHORIZED_CLOSE_CODE = 4401;
+const HTTP_UNAUTHORIZED = 401;
 
 function generateRequestId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -44,16 +45,7 @@ export class WsClient {
 
   disconnect(): void {
     this.active = false;
-    if (this.retryTimer !== null) {
-      window.clearTimeout(this.retryTimer);
-      this.retryTimer = null;
-    }
-    if (this.socket) {
-      const sock = this.socket;
-      this.socket = null;
-      sock.close();
-    }
-    this.pendingQueue.length = 0;
+    this.stopSocket();
     this.setState('disconnected');
   }
 
@@ -87,6 +79,36 @@ export class WsClient {
     };
   }
 
+  private stopSocket(): void {
+    if (this.retryTimer !== null) {
+      window.clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+    if (this.socket) {
+      const sock = this.socket;
+      this.socket = null;
+      sock.close();
+    }
+    this.pendingQueue.length = 0;
+  }
+
+  private async expireIfUnauthorized(): Promise<void> {
+    const response = await apiFetch('/api/health').catch(() => null);
+    if (response?.status === HTTP_UNAUTHORIZED && this.active) {
+      this.stopSocket();
+      this.setState('expired');
+    }
+  }
+
+  private scheduleRetry(): void {
+    const delay = this.retryDelayMs;
+    this.retryDelayMs = Math.min(delay * 2, RETRY_MAX_MS);
+    this.retryTimer = window.setTimeout(() => {
+      this.retryTimer = null;
+      this.openSocket();
+    }, delay);
+  }
+
   private setState(next: ConnectionState): void {
     if (this.state === next) {
       return;
@@ -103,13 +125,15 @@ export class WsClient {
     }
     this.setState('connecting');
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+    const ws = new WebSocket(`${protocol}//${window.location.host}/ws`, serverWebSocketProtocols());
     this.socket = ws;
+    let opened = false;
 
     ws.addEventListener('open', () => {
       if (!this.active || this.socket !== ws) {
         return;
       }
+      opened = true;
       this.retryDelayMs = RETRY_BASE_MS;
       this.setState('connected');
       while (this.pendingQueue.length > 0 && ws.readyState === WebSocket.OPEN) {
@@ -136,23 +160,16 @@ export class WsClient {
       }
     });
 
-    ws.addEventListener('close', (closeEvent) => {
+    ws.addEventListener('close', () => {
       if (!this.active || this.socket !== ws) {
         return;
       }
       this.socket = null;
-      if (closeEvent.code === UNAUTHORIZED_CLOSE_CODE) {
-        this.pendingQueue.length = 0;
-        this.setState('expired');
-        return;
-      }
       this.setState('disconnected');
-      const delay = this.retryDelayMs;
-      this.retryDelayMs = Math.min(delay * 2, RETRY_MAX_MS);
-      this.retryTimer = window.setTimeout(() => {
-        this.retryTimer = null;
-        this.openSocket();
-      }, delay);
+      this.scheduleRetry();
+      if (!opened) {
+        void this.expireIfUnauthorized();
+      }
     });
 
     ws.addEventListener('error', () => {

@@ -13,6 +13,7 @@ import type { RepoInfo } from '../../shared/types.js';
 import { copyText } from '../chat/clipboard.js';
 import { useDialogEscapeLayer } from '../layout/escapeStack.js';
 import { useAppStore } from '../state/store.js';
+import { apiFetch } from '../state/serverAuth.js';
 
 const BUTTON = 'rounded-[8px] border border-line2 bg-panel2 px-2.5 py-1 text-[12px] text-muted hover:text-text disabled:opacity-50';
 const FIELD = 'rounded-[8px] border border-line2 bg-panel2 px-2.5 py-1.5 text-[13px] text-text';
@@ -27,7 +28,7 @@ function errorText(data: CliError, fallback: string): string {
 }
 
 async function readJson<T>(url: string, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(url, { signal });
+  const response = await apiFetch(url, { signal });
   const data = await response.json() as T & CliError;
   if (!response.ok) throw new Error(errorText(data, 'Request failed.'));
   return data;
@@ -131,7 +132,7 @@ function PruneDialog({ repo, onCancel, onDone }: {
     setBusy(true);
     setError('');
     try {
-      const response = await fetch('/api/cli/prune', {
+      const response = await apiFetch('/api/cli/prune', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ repo, days: limit, ...(preview ? { confirmed: true, token: preview.token } : {}) }),

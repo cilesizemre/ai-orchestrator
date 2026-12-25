@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { LaunchPreview, ProfileDefaults } from '../../shared/launchPreview.js';
 import type { CoordinatorBackend, Team } from '../../shared/types.js';
+import { apiFetch, type ApiRequestInit } from '../state/serverAuth.js';
 
 class LaunchRequestError extends Error {
   constructor(message: string, readonly profileBlocked: boolean) {
@@ -8,8 +9,8 @@ class LaunchRequestError extends Error {
   }
 }
 
-async function fetchResult<T>(url: string, init: RequestInit): Promise<T> {
-  const response = await fetch(url, init);
+async function fetchResult<T>(url: string, init: ApiRequestInit): Promise<T> {
+  const response = await apiFetch(url, init);
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as { error?: string; code?: number | string; profileBlocked?: boolean } | null;
     const code = body?.code;

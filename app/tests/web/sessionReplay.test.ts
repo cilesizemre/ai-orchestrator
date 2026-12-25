@@ -1,6 +1,7 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Activity, EventPage, LoggedEvent, SessionMeta, StageView } from '../../shared/types.js';
 import { buildTimeline } from '../../web/chat/timeline.js';
+import { setAuthToken } from '../../web/state/serverAuth.js';
 import { useAppStore } from '../../web/state/store.js';
 
 function session(id: string): SessionMeta {
@@ -44,6 +45,10 @@ function deferredResponse() {
   const promise = new Promise<Response>((accept) => { resolve = accept; });
   return { promise, resolve };
 }
+
+beforeEach(() => {
+  setAuthToken('test-auth-token');
+});
 
 afterEach(() => {
   const state = useAppStore.getState();

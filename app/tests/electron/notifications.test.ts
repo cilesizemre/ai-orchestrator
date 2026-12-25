@@ -7,16 +7,17 @@ import {
 
 describe('extractSessionIdFromUrl', () => {
   it('extracts and decodes session ids from session route hashes', () => {
-    expect(extractSessionIdFromUrl('http://127.0.0.1:4123/?token=abc#/session/sess-1')).toBe('sess-1');
+    expect(extractSessionIdFromUrl('http://127.0.0.1:4123/#/session/sess-1')).toBe('sess-1');
     expect(
-      extractSessionIdFromUrl('http://127.0.0.1:4123/?token=abc#/session/team%20a%2F1'),
+      extractSessionIdFromUrl('http://127.0.0.1:4123/#/session/team%20a%2F1'),
     ).toBe('team a/1');
   });
 
   it('returns null for non-session hashes or invalid URLs', () => {
-    expect(extractSessionIdFromUrl('http://127.0.0.1:4123/?token=abc#/settings')).toBeNull();
-    expect(extractSessionIdFromUrl('http://127.0.0.1:4123/?token=abc')).toBeNull();
-    expect(extractSessionIdFromUrl('http://127.0.0.1:4123/?token=abc#/session/')).toBeNull();
+    expect(extractSessionIdFromUrl('http://127.0.0.1:4123/#/settings')).toBeNull();
+    expect(extractSessionIdFromUrl('http://127.0.0.1:4123/')).toBeNull();
+    expect(extractSessionIdFromUrl('http://127.0.0.1:4123/#token=abc')).toBeNull();
+    expect(extractSessionIdFromUrl('http://127.0.0.1:4123/#/session/')).toBeNull();
     expect(extractSessionIdFromUrl('not a url')).toBeNull();
   });
 

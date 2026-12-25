@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { _electron as electron, type ElectronApplication } from '@playwright/test';
+import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
 import { QUIT_BUTTON } from '../../electron/quitConfirm.js';
+import { webSocketProtocols } from '../../shared/wsAuth.js';
+import { AUTH_TOKEN_STORAGE_KEY } from '../../web/state/serverAuth.js';
 import { writeOpencodeQuotaStub } from './quotaStub.js';
 
 export const MAIN_ENTRY = path.resolve(import.meta.dirname, '../../dist/electron/main.js');
@@ -66,4 +68,12 @@ export async function launchE2eApp(launch: Pick<E2eLaunch, 'env' | 'args'> & { e
   const app = await electron.launch(launch);
   await answerQuitDialog(app, QUIT_BUTTON);
   return app;
+}
+
+export async function appWebSocketProtocols(win: Page): Promise<string[]> {
+  const token = await win.evaluate((key) => window.sessionStorage.getItem(key), AUTH_TOKEN_STORAGE_KEY);
+  if (!token) {
+    throw new Error('The app window has no access token in sessionStorage.');
+  }
+  return webSocketProtocols(token);
 }

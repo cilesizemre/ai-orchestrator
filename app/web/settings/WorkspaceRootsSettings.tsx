@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import type { RepoFolderSelection, RepoRootsUpdate, RepoSetup } from '../../shared/repoSetup.js';
+import { apiFetch } from '../state/serverAuth.js';
 
 const BUTTON_CLASS = 'shrink-0 rounded-[8px] border border-line2 bg-panel2 px-3 py-1.5 text-[12px] font-medium text-text hover:border-accent disabled:cursor-not-allowed disabled:opacity-50';
 const REMOVE_BUTTON_CLASS = 'shrink-0 rounded-[7px] border border-line2 bg-panel2 px-2 py-1 text-[12px] font-medium text-muted hover:border-accent hover:text-text disabled:cursor-not-allowed disabled:opacity-50';
 const LOAD_ERROR = 'Could not load the workspace folders.';
 
 async function fetchSetup(signal?: AbortSignal): Promise<RepoSetup> {
-  const response = await fetch('/api/repos/setup', { cache: 'no-store', signal });
+  const response = await apiFetch('/api/repos/setup', { cache: 'no-store', signal });
   if (!response.ok) {
     throw new Error(LOAD_ERROR);
   }
@@ -46,7 +47,7 @@ export function WorkspaceRootsSettings({ onRootsChange }: { onRootsChange?: () =
     setBusy(true);
     setError(null);
     try {
-      const response = await fetch('/api/repos/choose-folder', {
+      const response = await apiFetch('/api/repos/choose-folder', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
       });
       if (!response.ok) {
@@ -77,7 +78,7 @@ export function WorkspaceRootsSettings({ onRootsChange }: { onRootsChange?: () =
     setBusy(true);
     setError(null);
     try {
-      const response = await fetch('/api/repos/roots', {
+      const response = await apiFetch('/api/repos/roots', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ folder }),

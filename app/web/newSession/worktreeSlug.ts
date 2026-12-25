@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { WorktreeSlugPreview } from '../../shared/repoSetup.js';
 import { isValidWorktreeSlug } from '../../shared/slug.js';
+import { apiFetch } from '../state/serverAuth.js';
 
 export function useWorktreeSlugPreview(repo: string, slug: string, revision: number): WorktreeSlugPreview | null {
   const key = JSON.stringify([repo, slug, revision]);
@@ -11,7 +12,7 @@ export function useWorktreeSlugPreview(repo: string, slug: string, revision: num
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       const query = new URLSearchParams({ repo, slug });
-      void fetch(`/api/repos/worktree-slug?${query}`, { signal: controller.signal, cache: 'no-store' })
+      void apiFetch(`/api/repos/worktree-slug?${query}`, { signal: controller.signal, cache: 'no-store' })
         .then(async (response) => {
           if (!response.ok) return;
           const preview = await response.json() as WorktreeSlugPreview;

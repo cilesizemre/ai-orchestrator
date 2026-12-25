@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
-import { e2eLaunch, launchE2eApp } from './appEnv.js';
+import { appWebSocketProtocols, e2eLaunch, launchE2eApp } from './appEnv.js';
 import { writeQuotaStub } from './quotaStub.js';
 
 test('renders chat stream, tool group, expanded tool row, composer send, and file mentions', async () => {
@@ -41,9 +41,9 @@ test('renders chat stream, tool group, expanded tool row, composer send, and fil
     await expect(win.locator('[data-testid="connection-dot"]')).toHaveAttribute('data-state', 'connected');
 
     const sessionId = await win.evaluate(
-      async ({ repoPath }) => {
+      async ({ repoPath, protocols }) => {
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+        const ws = new WebSocket(`${protocol}//${window.location.host}/ws`, protocols);
         await new Promise<void>((resolve, reject) => {
           ws.addEventListener('open', () => resolve(), { once: true });
           ws.addEventListener('error', () => reject(new Error('WS failed to open')), { once: true });
@@ -85,7 +85,7 @@ test('renders chat stream, tool group, expanded tool row, composer send, and fil
         ws.close();
         return id;
       },
-      { repoPath: repoDir },
+      { repoPath: repoDir, protocols: await appWebSocketProtocols(win) },
     );
 
     await win.evaluate((id) => {

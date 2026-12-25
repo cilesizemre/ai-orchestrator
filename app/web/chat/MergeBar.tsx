@@ -4,6 +4,7 @@ import type { Checkout, LoggedEvent, SessionStatus, StageView, WorktreeStatus } 
 import { useDialogEscapeLayer } from '../layout/escapeStack.js';
 import { useAppStore, worktreeActionPending } from '../state/store.js';
 import { useWorktreeStatus } from '../state/worktreeStatus.js';
+import { apiFetch } from '../state/serverAuth.js';
 
 export interface MergeBarProps {
   sessionId: string;
@@ -233,7 +234,7 @@ export function MergeBar({ sessionId, checkout, status, events, stages }: MergeB
     const controller = new AbortController();
     previewRequest.current = controller;
     try {
-      const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/merge-preview`, {
+      const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/merge-preview`, {
         method: 'POST',
         signal: controller.signal,
       });

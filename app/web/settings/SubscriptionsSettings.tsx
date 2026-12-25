@@ -21,6 +21,7 @@ import {
   withSubscription,
 } from './subscriptionList.js';
 import { Switch } from './ToggleSwitch.js';
+import { apiFetch } from '../state/serverAuth.js';
 
 type EditorTarget = { mode: 'add' } | { mode: 'edit'; id: string };
 
@@ -32,7 +33,7 @@ const ACTION_BUTTON_CLASS =
 
 async function runPreflight(id: string): Promise<PreflightStatus> {
   try {
-    const response = await fetch(`/api/subscriptions/${encodeURIComponent(id)}/preflight`);
+    const response = await apiFetch(`/api/subscriptions/${encodeURIComponent(id)}/preflight`);
     const body = (await response.json()) as PreflightResult | { error?: string };
     if (!response.ok) {
       const message = 'error' in body && typeof body.error === 'string' ? body.error : 'Test failed.';

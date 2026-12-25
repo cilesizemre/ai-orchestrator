@@ -1,10 +1,7 @@
 import crypto from 'node:crypto';
 import type http from 'node:http';
 import type { RequestHandler } from 'express';
-
-export function authCookieName(port: number): string {
-  return `ai_orchestrator_token_${port}`;
-}
+import { WS_PROTOCOL, WS_TOKEN_PROTOCOL_PREFIX } from '../shared/wsAuth.js';
 
 export function generateToken(): string {
   return crypto.randomBytes(32).toString('hex');
@@ -20,25 +17,6 @@ export function tokensMatch(expected: string, candidate: string | undefined): bo
     return false;
   }
   return crypto.timingSafeEqual(a, b);
-}
-
-export function parseCookieHeader(header: string | undefined): Record<string, string> {
-  const cookies: Record<string, string> = {};
-  if (!header) {
-    return cookies;
-  }
-  for (const part of header.split(';')) {
-    const idx = part.indexOf('=');
-    if (idx === -1) {
-      continue;
-    }
-    const name = part.slice(0, idx).trim();
-    const value = part.slice(idx + 1).trim();
-    if (name) {
-      cookies[name] = value;
-    }
-  }
-  return cookies;
 }
 
 export function extractBearerToken(header: string | undefined): string | undefined {
@@ -71,14 +49,33 @@ export function isAllowedOrigin(origin: string | undefined, port: number): boole
   return normalized === `http://127.0.0.1:${port}` || normalized === `http://localhost:${port}`;
 }
 
-export function hasRequestToken(headers: http.IncomingHttpHeaders, token: string, port: number): boolean {
+export function hasRequestToken(headers: http.IncomingHttpHeaders, token: string): boolean {
   const authHeader = typeof headers.authorization === 'string' ? headers.authorization : undefined;
-  if (tokensMatch(token, extractBearerToken(authHeader))) {
-    return true;
+  return tokensMatch(token, extractBearerToken(authHeader));
+}
+
+export function extractWebSocketProtocolToken(header: string | undefined): string | undefined {
+  if (!header) {
+    return undefined;
   }
-  const cookieHeader = typeof headers.cookie === 'string' ? headers.cookie : undefined;
-  const cookies = parseCookieHeader(cookieHeader);
-  return tokensMatch(token, cookies[authCookieName(port)]);
+  for (const part of header.split(',')) {
+    const protocol = part.trim();
+    if (protocol.startsWith(WS_TOKEN_PROTOCOL_PREFIX)) {
+      return protocol.slice(WS_TOKEN_PROTOCOL_PREFIX.length);
+    }
+  }
+  return undefined;
+}
+
+export function hasWebSocketToken(headers: http.IncomingHttpHeaders, token: string): boolean {
+  const protocolHeader = typeof headers['sec-websocket-protocol'] === 'string'
+    ? headers['sec-websocket-protocol']
+    : undefined;
+  return tokensMatch(token, extractWebSocketProtocolToken(protocolHeader)) || hasRequestToken(headers, token);
+}
+
+export function selectWebSocketProtocol(offered: ReadonlySet<string>): string | false {
+  return offered.has(WS_PROTOCOL) ? WS_PROTOCOL : false;
 }
 
 export function checkHost(getPort: () => number): RequestHandler {
@@ -91,20 +88,11 @@ export function checkHost(getPort: () => number): RequestHandler {
   };
 }
 
-export function requireToken(token: string, getPort: () => number): RequestHandler {
+export function requireToken(token: string): RequestHandler {
   return (req, res, next) => {
-    const port = getPort();
-    if (hasRequestToken(req.headers, token, port)) {
+    if (hasRequestToken(req.headers, token)) {
       next();
       return;
-    }
-    if (req.method === 'GET' && req.path === '/') {
-      const queryToken = typeof req.query.token === 'string' ? req.query.token : undefined;
-      if (tokensMatch(token, queryToken)) {
-        res.setHeader('Set-Cookie', `${authCookieName(port)}=${token}; HttpOnly; SameSite=Strict; Path=/`);
-        next();
-        return;
-      }
     }
     res.status(401).json({ error: 'unauthorized' });
   };

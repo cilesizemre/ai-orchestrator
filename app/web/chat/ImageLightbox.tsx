@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { useEscapeLayer } from '../layout/escapeStack.js';
+import { AuthorizedImage } from './AuthorizedImage.js';
 import { copyImageElement } from './clipboard.js';
 import { copyStatusLabel, useCopyFeedback } from './CopyButton.js';
 
@@ -83,7 +84,7 @@ export function ImageLightbox({ image, onClose }: ImageLightboxProps) {
             </button>
           </div>
         </div>
-        <img
+        <AuthorizedImage
           ref={imgRef}
           src={image.src}
           alt={image.name}

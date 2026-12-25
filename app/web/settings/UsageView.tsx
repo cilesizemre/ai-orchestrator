@@ -3,6 +3,7 @@ import type { CliUsageAmount, CliUsageBackend, CliUsageReport } from '../../shar
 import { COST_BASIS_LABEL } from '../../shared/costBasis.js';
 import type { RepoInfo } from '../../shared/types.js';
 import { formatBackendName } from '../format.js';
+import { apiFetch } from '../state/serverAuth.js';
 
 const USAGE_BASIS_LABEL = { ...COST_BASIS_LABEL, estimate_go_cap: 'Go plan estimate' };
 const TOKEN_LABELS = new Map([
@@ -33,7 +34,7 @@ function defaultSince(): string {
 }
 
 async function fetchUsage(url: string, signal: AbortSignal): Promise<CliUsageReport> {
-  const response = await fetch(url, { signal });
+  const response = await apiFetch(url, { signal });
   if (response.ok) return response.json() as Promise<CliUsageReport>;
   const detail = await response.json().catch(() => null) as { error?: unknown; code?: unknown } | null;
   const error = typeof detail?.error === 'string' ? detail.error : 'Could not load usage.';
@@ -117,7 +118,7 @@ export function UsageView() {
 
   useEffect(() => {
     const controller = new AbortController();
-    void fetch('/api/repos', { signal: controller.signal })
+    void apiFetch('/api/repos', { signal: controller.signal })
       .then((response): Promise<RepoInfo[]> => {
         if (!response.ok) throw new Error('Could not load repositories.');
         return response.json() as Promise<RepoInfo[]>;

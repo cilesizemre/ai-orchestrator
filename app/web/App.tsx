@@ -59,11 +59,6 @@ export function App() {
   }, [settings?.theme]);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.has('token')) {
-      window.history.replaceState(null, '', `${window.location.pathname}${window.location.hash}`);
-    }
-
     const syncFromHash = (): void => {
       const hash = window.location.hash;
       const tab = settingsTabFromHash(hash);

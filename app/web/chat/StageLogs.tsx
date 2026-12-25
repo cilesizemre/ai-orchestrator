@@ -4,6 +4,7 @@ import type { StageLogEvent } from '../../shared/stageLogs.js';
 import type { StageView } from '../../shared/types.js';
 import { formatAccountRoute } from '../format.js';
 import { useDialogEscapeLayer } from '../layout/escapeStack.js';
+import { apiFetch } from '../state/serverAuth.js';
 
 const BUTTON_STYLE = 'rounded-[8px] border border-line2 bg-panel2 px-2.5 py-0.5 text-[12px] font-medium text-text hover:border-accent';
 const OUTPUT_STYLE = 'm-0 whitespace-pre-wrap wrap-anywhere font-mono text-[12px] leading-relaxed';
@@ -15,7 +16,7 @@ async function readStageLog(
   signal: AbortSignal,
   onEvent: (event: StageLogEvent) => void,
 ): Promise<void> {
-  const response = await fetch(
+  const response = await apiFetch(
     `/api/sessions/${encodeURIComponent(sessionId)}/stages/${encodeURIComponent(stageId)}/logs?round=${round}`,
     { signal },
   );

@@ -17,6 +17,7 @@ export default defineConfig({
           name: 'web',
           include: ['tests/**/*.test.tsx'],
           environment: 'happy-dom',
+          setupFiles: ['tests/web/authTokenSetup.ts'],
         },
       },
     ],

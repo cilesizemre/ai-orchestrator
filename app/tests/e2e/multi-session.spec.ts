@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { e2eLaunch, launchE2eApp } from './appEnv.js';
+import { appWebSocketProtocols, e2eLaunch, launchE2eApp } from './appEnv.js';
 import { writeQuotaStub } from './quotaStub.js';
 
 function makeRepo(dir: string): void {
@@ -45,9 +45,9 @@ function writeOpencodeSummary(stateRoot: string): void {
 
 async function createSessionOverWs(win: Page, repoPath: string, requestId: string, prompt: string): Promise<string> {
   return win.evaluate(
-    async ({ repo, reqId, text }) => {
+    async ({ repo, reqId, text, protocols }) => {
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+      const ws = new WebSocket(`${protocol}//${window.location.host}/ws`, protocols);
       await new Promise<void>((resolve, reject) => {
         ws.addEventListener('open', () => resolve(), { once: true });
         ws.addEventListener('error', () => reject(new Error('WS failed to open')), { once: true });
@@ -89,7 +89,7 @@ async function createSessionOverWs(win: Page, repoPath: string, requestId: strin
       ws.close();
       return id;
     },
-    { repo: repoPath, reqId: requestId, text: prompt },
+    { repo: repoPath, reqId: requestId, text: prompt, protocols: await appWebSocketProtocols(win) },
   );
 }
 

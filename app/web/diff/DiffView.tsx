@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { DiffHunk, DiffLine, FileDiff, StagePatchResponse } from '../../shared/types.js';
 import { useEscapeLayer } from '../layout/escapeStack.js';
+import { apiFetch } from '../state/serverAuth.js';
 
 export type DiffMode = 'unified' | 'split';
 
@@ -199,7 +200,7 @@ export function DiffView({ stageId, title, initialFiles, onClose }: DiffViewProp
     setLoading(true);
     setError(null);
 
-    void fetch(`/api/stages/${encodeURIComponent(stageId)}/patch`)
+    void apiFetch(`/api/stages/${encodeURIComponent(stageId)}/patch`)
       .then(async (res) => {
         if (!res.ok) {
           throw new Error(`Could not load patch (${res.status})`);

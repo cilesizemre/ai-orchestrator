@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Catalog } from '../../shared/catalog.js';
+import { apiFetch } from './serverAuth.js';
 
 let cachedCatalog: Catalog | null = null;
 let pendingCatalog: Promise<Catalog | null> | null = null;
@@ -18,7 +19,7 @@ function isCatalog(value: unknown): value is Catalog {
 }
 
 async function loadCatalog(): Promise<Catalog | null> {
-  const res = await fetch('/api/catalog');
+  const res = await apiFetch('/api/catalog');
   if (!res.ok) {
     return null;
   }

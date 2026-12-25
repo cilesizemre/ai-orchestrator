@@ -20,6 +20,7 @@ import {
   hasDragFiles,
 } from './attachments.js';
 import type { AvailableCommandItem } from './timeline.js';
+import { apiFetch } from '../state/serverAuth.js';
 
 export type ComposerCommand = AvailableCommandItem;
 
@@ -75,7 +76,7 @@ function detectTrigger(text: string, caret: number): ActiveTrigger | null {
 
 async function fetchSessionFiles(sessionId: string, query: string): Promise<string[]> {
   try {
-    const res = await fetch(
+    const res = await apiFetch(
       `/api/sessions/${encodeURIComponent(sessionId)}/files?q=${encodeURIComponent(query)}`,
     );
     if (!res.ok) {

@@ -15,6 +15,7 @@ import { ToggleSwitch } from './ToggleSwitch.js';
 import { UsageView } from './UsageView.js';
 import { WorkspaceRootsSettings } from './WorkspaceRootsSettings.js';
 import { SETTINGS_TABS, type SettingsTab } from './settingsNavigation.js';
+import { apiFetch } from '../state/serverAuth.js';
 
 export { settingsTabFromHash, type SettingsTab } from './settingsNavigation.js';
 
@@ -171,7 +172,7 @@ function NotificationSettings() {
   const handleSendTestNotification = async (): Promise<void> => {
     setTestState('sending');
     try {
-      const response = await fetch('/api/notifications/test', { method: 'POST' });
+      const response = await apiFetch('/api/notifications/test', { method: 'POST' });
       if (response.ok) {
         setTestState('sent');
         return;

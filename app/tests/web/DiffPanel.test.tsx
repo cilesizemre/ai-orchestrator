@@ -11,6 +11,7 @@ import { ChatView } from '../../web/chat/ChatView.js';
 import { DiffView } from '../../web/diff/DiffView.js';
 import { SettingsView } from '../../web/settings/SettingsView.js';
 import { useAppStore } from '../../web/state/store.js';
+import { TEST_AUTH_TOKEN } from './authTokenSetup.js';
 
 const TEAM: SessionMeta['team'] = {
   coordinator: {
@@ -234,7 +235,7 @@ describe('DiffPanel and right panel toggle', () => {
     render(<SettingsView onClose={onClose} rightOpen={false} onToggleRight={onToggleRight} />);
 
     await waitFor(() => {
-      expect(globalThis.fetch).toHaveBeenCalledWith('/api/settings');
+      expect(globalThis.fetch).toHaveBeenCalledWith('/api/settings', { headers: { Authorization: `Bearer ${TEST_AUTH_TOKEN}` } });
     });
 
     const toggleBtn = screen.getByTestId('toggle-right-panel');

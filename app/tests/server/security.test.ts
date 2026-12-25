@@ -7,6 +7,7 @@ import WebSocket from 'ws';
 import { startServer, type RunningServer } from '../../server/index.js';
 import { attachWebSocketServer, type WsHub } from '../../server/ws.js';
 import type { ClientCommand, ServerEvent } from '../../shared/protocol.js';
+import { webSocketProtocols, WS_PROTOCOL } from '../../shared/wsAuth.js';
 
 interface RawResponse {
   status: number;
@@ -38,6 +39,21 @@ function rawGet(port: number, reqPath: string, headers: Record<string, string> =
     );
     req.on('error', reject);
     req.end();
+  });
+}
+
+function upgradeStatus(
+  port: number,
+  opts: { protocols?: string[]; headers?: Record<string, string> } = {},
+): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, opts.protocols ?? [], { headers: opts.headers });
+    ws.once('unexpected-response', (_req, res) => {
+      res.resume();
+      resolve(res.statusCode ?? 0);
+    });
+    ws.once('message', () => reject(new Error('Unauthorized socket received an event')));
+    ws.once('open', () => reject(new Error('Unauthorized socket opened')));
   });
 }
 
@@ -85,24 +101,28 @@ describe('server security', () => {
     expect(res.status).toBe(403);
   });
 
-  it('closes a WS upgrade without a token with 4401', async () => {
-    const code = await new Promise<number>((resolve, reject) => {
-      const ws = new WebSocket(`ws://127.0.0.1:${server.port}/ws`);
-      ws.once('close', (closeCode) => resolve(closeCode));
-      ws.once('error', reject);
-    });
-    expect(code).toBe(4401);
+  it('rejects a WS upgrade without a token with 401 before any event', async () => {
+    expect(await upgradeStatus(server.port)).toBe(401);
   });
 
-  it('closes a WS upgrade with a wrong token with 4401', async () => {
-    const code = await new Promise<number>((resolve, reject) => {
-      const ws = new WebSocket(`ws://127.0.0.1:${server.port}/ws`, {
-        headers: { Authorization: 'Bearer wrong-token' },
-      });
-      ws.once('close', (closeCode) => resolve(closeCode));
+  it('rejects a WS upgrade with a wrong subprotocol token or a wrong Bearer token with 401', async () => {
+    expect(await upgradeStatus(server.port, { protocols: webSocketProtocols('wrong-token') })).toBe(401);
+    expect(await upgradeStatus(server.port, { headers: { Authorization: 'Bearer wrong-token' } })).toBe(401);
+  });
+
+  it('accepts a WS upgrade with the subprotocol token and answers only with the app subprotocol', async () => {
+    const ws = new WebSocket(`ws://127.0.0.1:${server.port}/ws`, webSocketProtocols(server.token));
+    let response: http.IncomingMessage | undefined;
+    ws.once('upgrade', (res) => {
+      response = res;
+    });
+    await new Promise<void>((resolve, reject) => {
+      ws.once('open', () => resolve());
       ws.once('error', reject);
     });
-    expect(code).toBe(4401);
+    expect(ws.protocol).toBe(WS_PROTOCOL);
+    expect(response?.headers['sec-websocket-protocol']).toBe(WS_PROTOCOL);
+    ws.close();
   });
 
   it('returns {ok: true} on GET /api/health with a valid Bearer token', async () => {
@@ -113,61 +133,33 @@ describe('server security', () => {
     expect(JSON.parse(res.body)).toEqual({ ok: true });
   });
 
-  it('accepts ?token= on GET / only, sets HttpOnly SameSite=Strict cookie, and rejects ?token= on /api/health', async () => {
-    const apiWithQuery = await rawGet(server.port, `/api/health?token=${server.token}`);
-    expect(apiWithQuery.status).toBe(401);
-
-    const pageRes = await rawGet(server.port, `/?token=${server.token}`);
-    expect(pageRes.status).toBe(200);
-    const setCookieHeader = pageRes.headers['set-cookie'];
-    const cookieLine = Array.isArray(setCookieHeader) ? setCookieHeader[0] : setCookieHeader;
-    expect(cookieLine).toBeDefined();
-    expect(cookieLine).toContain('HttpOnly');
-    expect(cookieLine).toContain('SameSite=Strict');
-
-    const cookiePair = cookieLine?.split(';')[0] ?? '';
-    const apiWithCookie = await rawGet(server.port, '/api/health', {
-      Cookie: cookiePair,
-    });
-    expect(apiWithCookie.status).toBe(200);
-    expect(JSON.parse(apiWithCookie.body)).toEqual({ ok: true });
-
-    const opened = await new Promise<boolean>((resolve, reject) => {
-      const ws = new WebSocket(`ws://127.0.0.1:${server.port}/ws`, {
-        headers: { Cookie: cookiePair },
-      });
-      ws.once('open', () => {
-        ws.close();
-        resolve(true);
-      });
-      ws.once('error', reject);
-    });
-    expect(opened).toBe(true);
+  it('serves the static index without a token and sets no cookie', async () => {
+    const page = await rawGet(server.port, '/');
+    expect(page.status).toBe(200);
+    expect(page.body).toContain('<title>ai-orchestrator</title>');
+    expect(page.headers['set-cookie']).toBeUndefined();
   });
 
-  it('names the auth cookie after the server port and ignores cookies for other names', async () => {
-    const pageRes = await rawGet(server.port, `/?token=${server.token}`);
-    const setCookieHeader = pageRes.headers['set-cookie'];
-    const cookieLine = Array.isArray(setCookieHeader) ? setCookieHeader[0] : setCookieHeader;
-    expect(cookieLine?.startsWith(`ai_orchestrator_token_${server.port}=${server.token};`)).toBe(true);
+  it('builds the launch URL with the token in the fragment only', () => {
+    const launch = new URL(server.url);
+    expect(launch.search).toBe('');
+    expect(launch.hash).toBe(`#token=${server.token}`);
+  });
 
-    for (const name of ['ai_orchestrator_token', `ai_orchestrator_token_${server.port + 1}`]) {
+  it('ignores the old ?token= query and auth cookies', async () => {
+    const pageWithQuery = await rawGet(server.port, `/?token=${server.token}`);
+    expect(pageWithQuery.headers['set-cookie']).toBeUndefined();
+    expect((await rawGet(server.port, `/api/health?token=${server.token}`)).status).toBe(401);
+
+    for (const name of ['ai_orchestrator_token', `ai_orchestrator_token_${server.port}`]) {
       const res = await rawGet(server.port, '/api/health', { Cookie: `${name}=${server.token}` });
       expect(res.status, name).toBe(401);
+      expect(await upgradeStatus(server.port, { headers: { Cookie: `${name}=${server.token}` } }), name).toBe(401);
     }
-
-    const rejected = await new Promise<number>((resolve, reject) => {
-      const ws = new WebSocket(`ws://127.0.0.1:${server.port}/ws`, {
-        headers: { Cookie: `ai_orchestrator_token=${server.token}` },
-      });
-      ws.once('close', (code) => resolve(code));
-      ws.once('error', reject);
-    });
-    expect(rejected).toBe(4401);
   });
 
   it('sends a Content-Security-Policy that allows only local scripts, styles, images and the app socket', async () => {
-    const page = await rawGet(server.port, '/', { Authorization: `Bearer ${server.token}` });
+    const page = await rawGet(server.port, '/');
     expect(page.status).toBe(200);
     const policy = String(page.headers['content-security-policy'] ?? '');
     const directives = new Map(policy.split(';').map((part) => {

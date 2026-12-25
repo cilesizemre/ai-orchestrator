@@ -4,6 +4,7 @@ import { BACKENDS, type Backend, type RepoInfo, type Team } from '../../shared/t
 import { isSettingsSaveError, useAppStore } from '../state/store.js';
 import { CommandHint } from './CommandHint.js';
 import { BACKEND_LABELS } from './subscriptionList.js';
+import { apiFetch } from '../state/serverAuth.js';
 
 const BUTTON_CLASS = 'shrink-0 rounded-[8px] border border-line2 bg-panel2 px-3 py-1.5 text-[12px] font-medium text-text hover:border-accent disabled:cursor-not-allowed disabled:opacity-50';
 const REPO_GUIDANCE = 'Add a Git repository under an allowed root to check your setup.';
@@ -11,7 +12,7 @@ const REPO_GUIDANCE = 'Add a Git repository under an allowed root to check your 
 type CheckState = { kind: 'checking' } | { kind: 'result'; value: CliSetupCheck } | { kind: 'error'; error: string };
 
 export async function requestSetupCheck(url: string, body: { repo?: string; team?: Team | null }): Promise<CliSetupCheck> {
-  const response = await fetch(url, {
+  const response = await apiFetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -118,7 +119,7 @@ export function SetupCheck({ refreshKey = 0 }: { refreshKey?: number } = {}) {
 
   useEffect(() => {
     const controller = new AbortController();
-    void fetch('/api/repos', { cache: 'no-store', signal: controller.signal }).then(async (response) => {
+    void apiFetch('/api/repos', { cache: 'no-store', signal: controller.signal }).then(async (response) => {
       if (!response.ok) throw new Error('Could not load repositories.');
       const loaded: unknown = await response.json();
       if (!Array.isArray(loaded)) throw new Error('Could not load repositories.');
@@ -184,7 +185,7 @@ export function FirstRunSetupCheck({ repo, hasRepos, reposLoading, team }: First
   useEffect(() => {
     if (acknowledged || hidden || reposLoading || !hasRepos) return;
     const controller = new AbortController();
-    void fetch('/api/cli/setup', { signal: controller.signal }).then(async (response) => {
+    void apiFetch('/api/cli/setup', { signal: controller.signal }).then(async (response) => {
       if (!response.ok) return;
       const body = (await response.json()) as { firstLaunch?: boolean };
       if (!controller.signal.aborted) setFirstLaunch(body.firstLaunch === true);

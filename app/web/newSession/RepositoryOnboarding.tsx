@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { RepoFolderSelection, RepoSetup } from '../../shared/repoSetup.js';
 import type { RepoInfo } from '../../shared/types.js';
+import { apiFetch } from '../state/serverAuth.js';
 
 const BUTTON_CLASS = 'rounded-[8px] border border-line2 bg-panel2 px-3 py-1.5 text-[12px] font-medium text-text hover:border-accent disabled:opacity-50';
 
@@ -12,7 +13,7 @@ export function RepositoryOnboarding({ onRepositories }: { onRepositories: (repo
 
   useEffect(() => {
     const controller = new AbortController();
-    void fetch('/api/repos/setup', { signal: controller.signal })
+    void apiFetch('/api/repos/setup', { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error();
         const info = await response.json() as RepoSetup;
@@ -30,7 +31,7 @@ export function RepositoryOnboarding({ onRepositories }: { onRepositories: (repo
     setNotice(null);
     try {
       if (choose) {
-        const response = await fetch('/api/repos/choose-folder', {
+        const response = await apiFetch('/api/repos/choose-folder', {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
         });
         if (!response.ok) {
@@ -43,7 +44,7 @@ export function RepositoryOnboarding({ onRepositories }: { onRepositories: (repo
           if (selection.repos.length === 0) setNotice('Folder allowed. No Git repositories were found inside it.');
         }
       } else {
-        const response = await fetch('/api/repos', { cache: 'no-store' });
+        const response = await apiFetch('/api/repos', { cache: 'no-store' });
         if (!response.ok) throw new Error('Could not refresh repositories.');
         const repos = await response.json() as RepoInfo[];
         onRepositories(repos);

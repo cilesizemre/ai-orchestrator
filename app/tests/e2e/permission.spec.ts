@@ -4,14 +4,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { CANCEL_BUTTON, QUIT_BUTTON } from '../../electron/quitConfirm.js';
-import { answerQuitDialog, e2eLaunch, launchE2eApp } from './appEnv.js';
+import { answerQuitDialog, appWebSocketProtocols, e2eLaunch, launchE2eApp } from './appEnv.js';
 import { writeQuotaStub } from './quotaStub.js';
 
 async function createSessionOverWs(win: Page, repoPath: string, requestId: string, prompt: string): Promise<string> {
   return win.evaluate(
-    async ({ repoPath: repo, reqId, text }) => {
+    async ({ repoPath: repo, reqId, text, protocols }) => {
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+      const ws = new WebSocket(`${protocol}//${window.location.host}/ws`, protocols);
       await new Promise<void>((resolve, reject) => {
         ws.addEventListener('open', () => resolve(), { once: true });
         ws.addEventListener('error', () => reject(new Error('WS failed to open')), { once: true });
@@ -53,7 +53,7 @@ async function createSessionOverWs(win: Page, repoPath: string, requestId: strin
       ws.close();
       return id;
     },
-    { repoPath, reqId: requestId, text: prompt },
+    { repoPath, reqId: requestId, text: prompt, protocols: await appWebSocketProtocols(win) },
   );
 }
 

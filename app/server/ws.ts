@@ -7,7 +7,7 @@ import {
   type CheckoutChoice,
   type PromptAttachmentInput,
 } from '../shared/types.js';
-import { hasRequestToken, isAllowedHost, isAllowedOrigin } from './security.js';
+import { hasWebSocketToken, isAllowedHost, isAllowedOrigin, selectWebSocketProtocol } from './security.js';
 import { parseTeam } from './teamInput.js';
 
 export interface WsHub {
@@ -234,7 +234,7 @@ function sendEvent(ws: WebSocket, event: ServerEvent): void {
 }
 
 export function attachWebSocketServer(httpServer: http.Server, opts: AttachWsOptions): WsHub {
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({ noServer: true, handleProtocols: selectWebSocketProtocol });
   const clients = new Set<WebSocket>();
 
   httpServer.on('upgrade', (req, socket, head) => {
@@ -252,11 +252,13 @@ export function attachWebSocketServer(httpServer: http.Server, opts: AttachWsOpt
       return;
     }
 
+    if (!hasWebSocketToken(req.headers, opts.token)) {
+      socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
     wss.handleUpgrade(req, socket, head, (ws) => {
-      if (!hasRequestToken(req.headers, opts.token, port)) {
-        ws.close(4401, 'unauthorized');
-        return;
-      }
       clients.add(ws);
       ws.on('message', (data) => {
         const parsed = parseClientCommand(data);

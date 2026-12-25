@@ -4,9 +4,11 @@ import remarkGfm from 'remark-gfm';
 import type { AttachmentRef, Backend } from '../../shared/types.js';
 import { useAppStore } from '../state/store.js';
 import { formatBytes } from './attachments.js';
+import { AuthorizedImage } from './AuthorizedImage.js';
 import { copyText } from './clipboard.js';
 import { CopyButton } from './CopyButton.js';
 import {
+  appOriginHref,
   isAppOriginUrl,
   openChatLink,
   shouldInterceptLinkClick,
@@ -143,7 +145,7 @@ function MarkdownImage({
 }) {
   const insideLink = useContext(InsideLinkContext);
   if (src && isAppOriginUrl(src)) {
-    return <img src={src} alt={alt} className="my-1 max-w-full rounded-[6px]" />;
+    return <AuthorizedImage src={appOriginHref(src)} alt={alt} className="my-1 max-w-full rounded-[6px]" />;
   }
   if (!src) {
     return alt ? <span>{alt}</span> : null;
@@ -231,7 +233,7 @@ export function Message({
                       title={ref.name}
                       className="overflow-hidden rounded-[8px] border border-line bg-panel hover:border-accent"
                     >
-                      <img
+                      <AuthorizedImage
                         data-testid="message-attachment-image"
                         src={src}
                         alt={ref.name}

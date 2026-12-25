@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Message } from '../../web/chat/Message.js';
 import { useAppStore } from '../../web/state/store.js';
+import { TEST_AUTH_TOKEN } from './authTokenSetup.js';
 
 const originalAiOrchestrator = window.aiOrchestrator;
 
@@ -73,12 +74,52 @@ describe('Message markdown links', () => {
     expect(screen.getByRole('link', { name: '//evil.example/other.png' })).toBeTruthy();
   });
 
-  it('still renders a markdown image served by the app itself', () => {
+  it('loads a markdown image served by the app itself with the token header into a blob URL', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(new Blob(['png'], { type: 'image/png' }), { status: 200 }),
+    );
     const { container } = render(<Message role="assistant" text="![chart](/api/sessions/s1/attachments/a.png)" />);
 
-    const img = container.querySelector('img');
-    expect(img?.getAttribute('src')).toBe('/api/sessions/s1/attachments/a.png');
-    expect(img?.getAttribute('alt')).toBe('chart');
+    await waitFor(() => {
+      expect(container.querySelector('img')?.getAttribute('src')).toMatch(/^blob:/);
+    });
+    expect(container.querySelector('img')?.getAttribute('alt')).toBe('chart');
+    expect(fetchSpy).toHaveBeenCalledWith(
+      new URL('/api/sessions/s1/attachments/a.png', window.location.href).href,
+      expect.objectContaining({ headers: { Authorization: `Bearer ${TEST_AUTH_TOKEN}` } }),
+    );
+  });
+
+  it('loads a user attachment image with the token header and revokes its blob URL on unmount', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(new Blob(['png'], { type: 'image/png' }), { status: 200 }),
+    );
+    const revokeSpy = vi.spyOn(URL, 'revokeObjectURL');
+    const { unmount } = render(
+      <Message
+        role="user"
+        text=""
+        sessionId="s1"
+        attachments={[{ id: 'a1', kind: 'image', name: 'a.png', storedName: 'a.png', mimeType: 'image/png', size: 3 }]}
+      />,
+    );
+
+    const img = await screen.findByTestId('message-attachment-image');
+    await waitFor(() => expect(img.getAttribute('src')).toMatch(/^blob:/));
+    const objectUrl = img.getAttribute('src');
+    expect(fetchSpy).toHaveBeenCalledWith(
+      '/api/sessions/s1/attachments/a.png',
+      expect.objectContaining({ headers: { Authorization: `Bearer ${TEST_AUTH_TOKEN}` } }),
+    );
+    unmount();
+    expect(revokeSpy).toHaveBeenCalledWith(objectUrl);
+  });
+
+  it('shows the alt text when an app image cannot be loaded', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('unauthorized', { status: 401 }));
+    render(<Message role="assistant" text="![chart](/api/sessions/s1/attachments/a.png)" />);
+
+    expect((await screen.findByTestId('image-load-failed')).textContent).toBe('chart');
   });
 
   it('does not nest links when a remote image sits inside a link', () => {
@@ -156,7 +197,7 @@ describe('Message markdown links', () => {
     await waitFor(() => {
       expect(fetchSpy).toHaveBeenCalledWith('/api/open-file', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TEST_AUTH_TOKEN}` },
         body: JSON.stringify({ url: 'file:///Users/example/my%20file.md#L10-L20' }),
       });
     });
