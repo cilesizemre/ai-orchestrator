@@ -98,6 +98,13 @@ class ImplementerTests(unittest.TestCase):
         command = self.policy.command(['git', 'diff'])
         self.assertEqual(command[1:], ['diff', '--no-ext-diff', '--no-textconv'])
 
+    def test_commands_deny_program_and_output_flags(self):
+        for argv in (['rg', '--hostname-bin', 'evil', 'x'], ['rg', '--hostname-bin=evil', 'x'],
+                     ['rg', '--pre=evil', 'x'], ['git', 'diff', '--ext-diff'], ['git', 'log', '--textconv'],
+                     ['git', 'diff', '--output=x']):
+            with self.subTest(argv=argv), self.assertRaisesRegex(impl.Failure, 'flags that execute'):
+                self.policy.command(argv)
+
     def test_explicit_test_interpreters(self):
         policy = impl.Policy(self.repo, ['node --test*', 'python3 -m pytest*'])
         if shutil.which('node'):

@@ -75,6 +75,7 @@ with open(diagnostic, 'w') as snapshot:
         'settings': json.loads(Path(after('--settings')).read_text()),
         'resume': after('--resume') if '--resume' in args else None,
         'stdin': sys.stdin.read(),
+        'argv': args,
     }, snapshot)
 secret_echo = [value for value in [token, env.get('CUSTOM_TOKEN')] if value]
 print(' '.join(secret_echo), file=sys.stderr)
@@ -128,7 +129,7 @@ cs_no_secrets() {
 }
 
 test_deepseek_named_work_and_personal_use_selected_keychains() {
-  local expected context
+  local expected context last_rule
   cs_setup
   mkdir -p "$HOME/work profile"
   printf '%s\n' '{"permissions":{"deny":["Bash(rm *)"]}}' > "$HOME/work profile/settings.json"
@@ -149,6 +150,11 @@ test_deepseek_named_work_and_personal_use_selected_keychains() {
     and .settings.permissions.deny == ["Bash(rm *)"] and .resume == "prior-work-session"
     and .stdin == "Run a fixture.\n"
   ' "$TEST_TMP/provider.json" >/dev/null || fail "work account, permissions, or stdin not preserved"
+  last_rule="MultiEdit(**/$(protected_names | tail -n 1)/**)"
+  jq -e --arg last "$last_rule" '
+    .argv[0] == "-p" and .argv[-1] == $last and (.argv | index("Bash(rg *--hostname-bin*)") != null)
+    and (.argv | index("Bash(git *--ext-diff*)") != null) and (.argv | index("Bash(git *--textconv*)") != null)
+  ' "$TEST_TMP/provider.json" >/dev/null || fail "claude argv was not passed through exactly: $(jq -c '[.argv[0], .argv[-1]]' "$TEST_TMP/provider.json")"
   cs_no_secrets "$TEST_TMP/check" "$TEST_TMP/trace" "$RDIR/child.out" "$RDIR/stderr.log"
   grep -qF 'report *** ***' "$RDIR/child.out" || fail "named report was not redacted"
   expected=$SUBSCRIPTION_CONTEXT_KEY

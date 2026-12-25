@@ -29,7 +29,7 @@ OC_DENIED_SHELL=(
   "git rebase*" "git merge*" "git rm*" "git update-ref*"
   "rm *" "rm" "mv *" "sudo *" "security *"
   "find *-exec*" "find *-ok*" "find *-delete*" "find *-fprint*" "find *-fls*"
-  "rg *--pre*" "git -c*" "git * -c*" "git *--config-env*" "git *--output*" "git *--ext-diff*"
+  "rg *--pre*" "rg *--hostname-bin*" "git -c*" "git * -c*" "git *--config-env*" "git *--output*" "git *--ext-diff*" "git *--textconv*"
   "git -C*" "git * -C*" "git *--git-dir*" "git *--work-tree*" "git *--no-index*"
   "*>*"
   "* /*" "*=/*" "*../*" "* .." "* ~*" "*=~*"

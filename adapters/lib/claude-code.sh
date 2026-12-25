@@ -22,7 +22,7 @@ CC_DISALLOWED=(
   "Bash(git stash*)" "Bash(git clean*)" "Bash(git commit*)" "Bash(git push*)"
   "Bash(git rebase*)" "Bash(git merge*)" "Bash(git rm*)" "Bash(git update-ref*)"
   "Bash(rm *)" "Bash(rm)" "Bash(mv *)" "Bash(sudo *)" "Bash(security *)"
-  "Bash(git *--output*)" "Bash(rg *--pre*)"
+  "Bash(git *--output*)" "Bash(git *--ext-diff*)" "Bash(git *--textconv*)" "Bash(rg *--pre*)" "Bash(rg *--hostname-bin*)"
   "Bash(find *-exec*)" "Bash(find *-delete*)" "Bash(find *-ok*)" "Bash(find *-fprint*)" "Bash(find *-fls*)"
 )
 
@@ -111,7 +111,7 @@ cc_account_command() (
   cc_child_env "$@"
   exec "${CC_ENV[@]}" python3 -I -B "$IMPL_HOME/adapters/lib/subscription-deepseek.py" \
     "$action" "$SUBSCRIPTION_ID" "$CC_BIN" "${SUBSCRIPTION_CONTEXT_KEY:-}" \
-    "${CC_ARGS[@]+\"${CC_ARGS[@]}\"}" 3< <(
+    ${CC_ARGS[@]+"${CC_ARGS[@]}"} 3< <(
       { set +x; } 2>/dev/null
       printf '%s\n' "${SUBSCRIPTION_SETTINGS:-}"
     )

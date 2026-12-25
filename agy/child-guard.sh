@@ -17,6 +17,14 @@ deny() {
 field() { jq -r "$1 | strings" <<< "$input" 2>/dev/null || true; }
 
 IFS= read -r -d '' JQ_CHECK_CMD <<'EOF' || true
+def dollar_err: "run_command with a dollar sign expansion is not allowed (put a literal dollar sign in single quotes)";
+
+def brace_err: "run_command with brace expansion or a brace group is not allowed (quote the braces)";
+
+def expands_dollar($ends): .chars[.i] == "$" and ((.chars[.i + 1] // "") | IN($ends[]) | not);
+
+def expands_brace: .chars[.i] == "{" and (.chars[.i:] | join("") | test("^\\{[A-Za-z0-9_/-]*\\}") | not);
+
 def split_parts:
   { i: 0, n: length, chars: split(""), quote: "", esc: false, cur: "", parts: [], chained: false, err: null }
   | until(.i >= .n or .err != null;
@@ -29,11 +37,14 @@ def split_parts:
           if .esc then .esc = false | .cur += $c | .i += 1
           elif $c == "\\" then .esc = true | .cur += $c | .i += 1
           elif $c == "\"" then .quote = "" | .cur += $c | .i += 1
+          elif expands_dollar(["\"", " ", "\t"]) then .err = dollar_err
           else .cur += $c | .i += 1
           end
         else
           if .esc then .esc = false | .cur += $c | .i += 1
           elif $c == "\\" then .esc = true | .cur += $c | .i += 1
+          elif expands_dollar(["", " ", "\t"]) then .err = dollar_err
+          elif expands_brace then .err = brace_err
           elif $c == "'" or $c == "\"" then .quote = $c | .cur += $c | .i += 1
           elif $c == "(" or $c == ")" then .err = "run_command with subshell or grouping is not allowed"
           elif $c == "&" then
@@ -124,7 +135,7 @@ def git_subcommand($toks):
 
 def is_risky_flags($toks):
   # rg/git flags that write files or run commands, and find actions that execute, delete or print to files.
-  any($toks[]; test("^--(output|pre|pre-glob)(=|$)|^-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)$"));
+  any($toks[]; test("^--(output|pre|pre-glob|hostname-bin|ext-diff|textconv)(=|$)|^-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)$"));
 
 def is_risky_git($toks):
   if (($toks | length) > 0) and (($toks[0] | split("/") | last) == "git") then
@@ -155,7 +166,7 @@ def check_part($part; $chained; $has_settings; $allow; $deny; $exact):
   | if ($toks | length) == 0 then
       if $chained then "run_command with an empty chained part is not allowed" else null end
     elif is_risky_flags($toks) then
-      "run_command with --output, --pre or a find -exec/-delete/-fprint action is not allowed"
+      "run_command with --output, --pre, --hostname-bin, --ext-diff, --textconv or a find -exec/-delete/-fprint action is not allowed"
     elif ($toks[0] | contains("=")) then
       "run_command with an environment assignment is not allowed"
     elif is_risky_git($toks) then

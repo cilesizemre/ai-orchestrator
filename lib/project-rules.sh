@@ -40,18 +40,18 @@ pr_import_target() {
 }
 
 pr_import() {
-  local raw=$1 base=$2 depth=$3 path real
+  local line=$1 raw=$2 base=$3 depth=$4 path real
   case $raw in
     [~]|[~]/*) printf '(import outside repo skipped: %s)\n' "$raw"; return 0 ;;
     /*) path=$raw ;;
     *) path="$base/$raw" ;;
   esac
   if ! real=$(pr_physical "$path"); then
-    printf '(import not found: %s)\n' "$raw"
+    printf '%s\n' "$line"
   elif ! pr_inside_root "$real"; then
     printf '(import outside repo skipped: %s)\n' "$raw"
   elif [ ! -f "$real" ]; then
-    printf '(import not found: %s)\n' "$raw"
+    printf '%s\n' "$line"
   elif pr_seen "$real"; then
     printf '(already included: %s)\n' "${real#"$PR_ROOT"/}"
   elif [ "$depth" -ge "$PR_MAX_DEPTH" ]; then
@@ -69,7 +69,7 @@ pr_emit_file() {
     line=${line%$'\r'}
     case $line in '```'*|'~~~'*) fenced=$((1 - fenced)) ;; esac
     if [ "$fenced" = 0 ] && target=$(pr_import_target "$line"); then
-      pr_import "$target" "$dir" "$depth"
+      pr_import "$line" "$target" "$dir" "$depth"
     else
       printf '%s\n' "$line"
     fi

@@ -408,3 +408,111 @@ test_guard_exact_allow_pattern() {
   out=$(guard_command_settings "make test" "$settings")
   assert_eq "" "$out" "other single command is left to agy"
 }
+
+guard_expect_reason() {
+  local reason=$1 settings=${2:-} c out
+  while IFS= read -r c; do
+    out=$(guard_command_settings "$c" "$settings")
+    assert_eq deny "$(jq -r .decision <<<"$out")" "decision for [$c]"
+    assert_eq "impl child: $reason" "$(jq -r .reason <<<"$out")" "reason for [$c]"
+  done
+}
+
+guard_expect_allowed() {
+  local c out
+  while IFS= read -r c; do
+    out=$(guard_command "$c")
+    assert_eq "" "$out" "output for [$c]"
+  done
+}
+
+test_guard_denies_ansi_c_and_locale_quoting() {
+  guard_expect_reason "run_command with a dollar sign expansion is not allowed (put a literal dollar sign in single quotes)" <<'EOF'
+cat $'\'' ; rm -f victim ; echo $'\'' #'
+cat $"x" ; rm -f victim ; echo $"x"
+rg $'a' src
+rg $"a" src
+rg "a$'" src
+EOF
+}
+
+test_guard_denies_dollar_expansion() {
+  guard_expect_reason "run_command with a dollar sign expansion is not allowed (put a literal dollar sign in single quotes)" <<'EOF'
+cat "${x:-"'"}" ; rm -f victim ; echo \'
+find . -delete$x
+find . -del${x}ete
+rg --pr${x}e=sh p
+git $x -c a=b log
+cat "$HOME"
+cat $1
+cat $@
+cat "$*"
+cat $$
+cat $[1]
+ls $=x
+ls $~x
+ls ${x}
+EOF
+}
+
+test_guard_denies_brace_expansion() {
+  guard_expect_reason "run_command with brace expansion or a brace group is not allowed (quote the braces)" <<'EOF'
+find . -{print,delete}
+rg --{pre,x}=sh p
+cat {a,b}
+ls {1..3}
+{ rm -rf x }
+git log HEAD@{1}..{a,b}
+EOF
+}
+
+test_guard_allows_quoted_and_safe_syntax() {
+  guard_expect_allowed <<'EOF'
+cat 'a b'
+rg "x" src
+git status
+rg 'a{2,3}' src
+rg '$foo' src
+rg "\$foo" src
+rg x$ src
+rg 'end$' src
+grep "end$" f
+git show HEAD@{1}
+git log @{u}
+git log @{-1}..HEAD
+rg "a\"; rm -rf x" src
+rg a\;rm src
+rg 'a\b' src
+git status #note
+find . -name x -print
+git diff --no-ext-diff
+git log --no-textconv
+EOF
+}
+
+test_guard_reads_quotes_and_escapes_like_the_shell() {
+  local settings
+  settings=$(guard_write_settings)
+  guard_expect_reason "run_command chained part is not in the allow list" "$settings" <<'EOF'
+rg 'a\' ; touch x
+echo \' ; touch x
+git status #; touch x
+rg "a\\" ; touch x
+EOF
+  guard_expect_reason "git difftool, config, submodule foreach and -c/-C style options are not allowed" <<'EOF'
+g\it -c a=b log
+"g"'i't -c a=b log
+"git" -c a=b log
+EOF
+}
+
+test_guard_denies_program_running_flags() {
+  guard_expect_reason "run_command with --output, --pre, --hostname-bin, --ext-diff, --textconv or a find -exec/-delete/-fprint action is not allowed" <<'EOF'
+rg --hostname-bin ./evil --hyperlink-format '{host}' x .
+rg --hostname-bin=./evil x
+rg --hostname-bin ./evil x && ls
+git diff --ext-diff
+git log --textconv -p
+git show --ext-diff=x
+EOF
+}

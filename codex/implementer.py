@@ -231,7 +231,7 @@ class Policy:
             raise Failure('shell wrappers, interpreters and destructive executables are denied')
         if any(any(c in arg for c in ('`', '$', '>', '<', ';', '|', '&')) for arg in argv):
             raise Failure('shell syntax is not allowed')
-        if any(re.match(r'^(--(output|pre|pre-glob|ext-diff|textconv|config-env|git-dir|work-tree|exec-path)(=|$)|-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)$)', arg) for arg in argv[1:]):
+        if any(re.match(r'^(--(output|pre|pre-glob|hostname-bin|ext-diff|textconv|config-env|git-dir|work-tree|exec-path)(=|$)|-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)$)', arg) for arg in argv[1:]):
             raise Failure('flags that execute commands, change git context, or write output are denied')
         if argv[0] == 'git':
             if len(argv) < 2 or argv[1] not in ('status', 'diff', 'log', 'show'):

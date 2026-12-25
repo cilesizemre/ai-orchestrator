@@ -122,12 +122,21 @@ test_project_rules_top_file_outside() {
   assert_eq 1 "$(pr_count '(file outside repo skipped: CLAUDE.md)')" "skip line"
 }
 
-test_project_rules_missing_import() {
+test_project_rules_missing_import_keeps_the_line() {
   pr_load
-  printf 'x\n@nope.md\n@gone/nope.md\n' >"$PR_REPO/CLAUDE.md"
+  mkdir -p "$PR_REPO/docs"
+  printf 'x\n@nope.md\n@gone/nope.md\n@dataclass\n@types/node\n@docs\n' >"$PR_REPO/CLAUDE.md"
   pr_build
-  assert_eq 1 "$(pr_count '(import not found: nope.md)')" "missing file"
-  assert_eq 1 "$(pr_count '(import not found: gone/nope.md)')" "missing dir"
+  assert_eq "# Project instructions
+
+## CLAUDE.md
+
+x
+@nope.md
+@gone/nope.md
+@dataclass
+@types/node
+@docs" "$PR_OUT" "unresolved imports stay as text"
 }
 
 test_project_rules_skips_code_fences() {
