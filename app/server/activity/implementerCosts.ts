@@ -16,9 +16,9 @@ interface CostGroup {
   sessions: Map<string, SessionCost>;
 }
 
-const CUMULATIVE_BACKENDS = new Set<Backend>(['opencode', 'deepseek', 'claude']);
+export const CUMULATIVE_BACKENDS: ReadonlySet<Backend> = new Set<Backend>(['opencode', 'deepseek', 'claude']);
 
-function isLater(observation: CostObservation, previous: CostObservation): boolean {
+export function isLater(observation: CostObservation, previous: CostObservation): boolean {
   if (observation.stageId === previous.stageId && observation.round.n !== previous.round.n) {
     return observation.round.n > previous.round.n;
   }

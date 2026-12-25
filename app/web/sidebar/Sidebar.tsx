@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SessionMeta, SessionStatus } from '../../shared/types.js';
+import { useEscapeLayer } from '../layout/escapeStack.js';
 import { settingsHash } from '../settings/settingsNavigation.js';
 import { useAppStore } from '../state/store.js';
-import { wsClient, type ConnectionState } from '../state/wsClient.js';
+import type { ConnectionState } from '../state/wsClient.js';
 import { QuotaBlock } from './QuotaBlock.js';
 import { RenameSessionDialog } from './RenameSessionDialog.js';
 import {
@@ -113,7 +114,7 @@ export function groupSessionsByRepo(order: string[], sessions: Record<string, Se
 
 export function openIdleSession(session: SessionMeta): void {
   if (session.status === 'idle' && session.doneAt === null) {
-    wsClient.send({ type: 'session.open', sessionId: session.id });
+    useAppStore.getState().sendCommand({ type: 'session.open', sessionId: session.id }, session.id);
   }
 }
 
@@ -226,6 +227,7 @@ export function Sidebar({ activeSessionId, settingsOpen, onNewSession, onSelectS
   const sessionOrder = useAppStore((state) => state.sessionOrder);
   const settings = useAppStore((state) => state.settings);
   const updateSettings = useAppStore((state) => state.updateSettings);
+  const sendCommand = useAppStore((state) => state.sendCommand);
   const showFilter = sessionOrder.length > SESSION_FILTER_THRESHOLD;
   const [filter, setFilter] = useState('');
   const query = showFilter ? filter.trim().toLocaleLowerCase() : '';
@@ -245,15 +247,12 @@ export function Sidebar({ activeSessionId, settingsOpen, onNewSession, onSelectS
     return () => window.clearInterval(timer);
   }, []);
 
+  useEscapeLayer(() => setRowMenu(null), { enabled: rowMenu !== null });
+
   useEffect(() => {
     if (!rowMenu) {
       return;
     }
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        setRowMenu(null);
-      }
-    };
     const onOutsidePointer = (event: Event): void => {
       const target = event.target as HTMLElement | null;
       if (!target) {
@@ -270,12 +269,10 @@ export function Sidebar({ activeSessionId, settingsOpen, onNewSession, onSelectS
     const onScroll = (): void => {
       setRowMenu(null);
     };
-    window.addEventListener('keydown', onKeyDown);
     window.addEventListener('pointerdown', onOutsidePointer);
     window.addEventListener('mousedown', onOutsidePointer);
     window.addEventListener('scroll', onScroll, true);
     return () => {
-      window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('pointerdown', onOutsidePointer);
       window.removeEventListener('mousedown', onOutsidePointer);
       window.removeEventListener('scroll', onScroll, true);
@@ -308,7 +305,7 @@ export function Sidebar({ activeSessionId, settingsOpen, onNewSession, onSelectS
 
   const handleReopen = (session: SessionMeta): void => {
     setRowMenu(null);
-    wsClient.send({ type: 'session.reopen', sessionId: session.id });
+    sendCommand({ type: 'session.reopen', sessionId: session.id }, null);
   };
 
   const handleSessionAction = async (
@@ -324,11 +321,11 @@ export function Sidebar({ activeSessionId, settingsOpen, onNewSession, onSelectS
       useAppStore.getState().settings?.sessionActionPrefs,
     );
     if (plan.mode === 'execute') {
-      wsClient.send({
+      sendCommand({
         type: 'session.markDone',
         sessionId: session.id,
         removeWorktree: plan.removeWorktree,
-      });
+      }, null);
       return;
     }
     setDialogState({ session, plan });
@@ -350,19 +347,19 @@ export function Sidebar({ activeSessionId, settingsOpen, onNewSession, onSelectS
       });
     }
     if (current.plan.action === 'markDone') {
-      wsClient.send({
+      sendCommand({
         type: 'session.markDone',
         sessionId: current.session.id,
         removeWorktree: result.removeWorktree,
         ...(result.force ? { force: true } : {}),
-      });
+      }, null);
     } else {
-      wsClient.send({
+      sendCommand({
         type: 'session.delete',
         sessionId: current.session.id,
         removeWorktree: result.removeWorktree,
         ...(result.force ? { force: true } : {}),
-      });
+      }, null);
     }
   };
 

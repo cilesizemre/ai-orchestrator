@@ -423,6 +423,30 @@ describe('New Session launch profiles', () => {
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ team: { ...rememberedTeam, implementers: [] } }));
   });
 
+  it('keeps the draft across a remount and when the server rejects the start', async () => {
+    mockRequests(async () => respond({ coordinatorBackend: 'agy' }), () => respond({ routes: [], warnings: [] }));
+    const send = vi.spyOn(wsClient, 'send').mockReturnValue('create-1');
+    renderNewSession();
+    fireEvent.change(await screen.findByRole('textbox', { name: 'What should we do?' }), { target: { value: 'Keep me' } });
+    cleanup();
+
+    renderNewSession();
+    const prompt = await screen.findByRole('textbox', { name: 'What should we do?' }) as HTMLTextAreaElement;
+    expect(prompt.value).toBe('Keep me');
+    const start = screen.getByRole('button', { name: '⏎ Start' }) as HTMLButtonElement;
+    await waitFor(() => expect(start.disabled).toBe(false));
+    fireEvent.click(start);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'session.create', prompt: 'Keep me' }));
+    expect(prompt.disabled).toBe(true);
+
+    act(() => useAppStore.getState().handleServerEvent({
+      type: 'command.error', requestId: 'create-1', message: 'Checkout is already in use',
+    }));
+    expect(prompt.value).toBe('Keep me');
+    expect(prompt.disabled).toBe(false);
+    expect(screen.getByTestId('new-session-error').textContent).toContain('Checkout is already in use');
+  });
+
   it('quick-saves an explicit empty chain and reuses the profile ID on retry', async () => {
     const fetch = mockRequests(async () => respond({ coordinatorBackend: 'agy' }), () => respond({ routes: [], warnings: [] }));
     const usualRequests = fetch.getMockImplementation()!;

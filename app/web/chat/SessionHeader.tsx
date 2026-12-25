@@ -1,8 +1,9 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { implementerRouteKey } from '../../shared/implementerRoutes.js';
 import { resolveCoordinatorSubscription } from '../../shared/subscriptions.js';
 import type { CoordinatorMode, SessionMeta, SessionStatus, Subscription, Team } from '../../shared/types.js';
 import { formatAccountRoute, formatBackendName } from '../format.js';
+import { useEscapeLayer } from '../layout/escapeStack.js';
 import { BACKEND_SWATCH } from '../settings/subscriptionList.js';
 import { ModeChip } from './ModeChip.js';
 
@@ -24,22 +25,25 @@ function CoordinatorDetails({
   coordinator: Team['coordinator'];
   subscriptions: Subscription[];
 }) {
+  const detailsRef = useRef<HTMLDetailsElement>(null);
   const triggerRef = useRef<HTMLElement>(null);
+  const [open, setOpen] = useState(false);
   const backend = formatBackendName(coordinator.backend);
   const subscriptionName = resolveCoordinatorSubscription(subscriptions, coordinator)?.name ?? coordinator.subscriptionId;
   const subscription = subscriptionName ?? 'Default';
   const label = [subscriptionName ?? backend, coordinator.model, coordinator.effort].join(' · ');
 
+  useEscapeLayer(() => {
+    if (detailsRef.current) detailsRef.current.open = false;
+    setOpen(false);
+    triggerRef.current?.focus();
+  }, { enabled: open });
+
   return (
     <details
+      ref={detailsRef}
       className="relative min-w-0 max-w-full"
-      onKeyDown={(event) => {
-        if (event.key !== 'Escape' || !event.currentTarget.open) return;
-        event.preventDefault();
-        event.stopPropagation();
-        event.currentTarget.open = false;
-        triggerRef.current?.focus();
-      }}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
     >
       <summary
         ref={triggerRef}

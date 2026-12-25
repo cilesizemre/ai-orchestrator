@@ -3,15 +3,13 @@ import type {
   Backend,
   CoordinatorMode,
   LoggedEvent,
-  PromptAttachmentInput,
   Subscription,
 } from '../../shared/types.js';
 import { DiffView } from '../diff/DiffView.js';
 import { ResizeHandle } from '../layout/ResizeHandle.js';
 import { derivePanelStatus, mergeSessionStages } from '../panel/panelTree.js';
 import { useCatalog } from '../state/catalog.js';
-import { useAppStore, useSessionStageLinks, useSessionStageViews } from '../state/store.js';
-import { wsClient } from '../state/wsClient.js';
+import { pendingPermissionAnswers, useAppStore, useSessionStageLinks, useSessionStageViews } from '../state/store.js';
 import { extractFilesFromDrop, hasDragFiles } from './attachments.js';
 import { canCompose, Composer } from './Composer.js';
 import { ImageLightbox } from './ImageLightbox.js';
@@ -99,8 +97,12 @@ export function ChatView({
   );
   const worktreeResult = useAppStore((state) => state.worktreeResultBySession[sessionId]);
   const subscriptions = useAppStore((state) => state.settings?.subscriptions ?? EMPTY_SUBSCRIPTIONS);
-  const lastError = useAppStore((state) => state.lastError);
-  const clearError = useAppStore((state) => state.clearError);
+  const sessionError = useAppStore((state) => state.errorByView[sessionId]);
+  const clearViewError = useAppStore((state) => state.clearViewError);
+  const sendCommand = useAppStore((state) => state.sendCommand);
+  const addDraftFiles = useAppStore((state) => state.addDraftFiles);
+  const requests = useAppStore((state) => state.requests);
+  const answeringPermissions = useMemo(() => pendingPermissionAnswers(requests, sessionId), [requests, sessionId]);
   const catalog = useCatalog();
   const modes = session && catalog?.coordinators[session.team.coordinator.backend]?.modes;
 
@@ -115,8 +117,6 @@ export function ChatView({
   const [diffWidth, setDiffWidth] = useState<number | null>(null);
   const [localDiffStage, setLocalDiffStage] = useState<{ stageId: string; title: string } | null>(null);
   const [dragOver, setDragOver] = useState(false);
-  const [droppedFiles, setDroppedFiles] = useState<{ nonce: number; files: File[] } | null>(null);
-  const dropNonceRef = useRef(0);
   const [previewImage, setPreviewImage] = useState<{ src: string; name: string } | null>(null);
   const diffStage = controlledDiffStage !== undefined ? controlledDiffStage : localDiffStage;
   const setDiffStage = onDiffStageChange ?? setLocalDiffStage;
@@ -251,19 +251,6 @@ export function ChatView({
     stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
   };
 
-  const handleSend = useCallback(
-    (text: string, attachments?: PromptAttachmentInput[]): void => {
-      clearError();
-      wsClient.send({
-        type: 'session.prompt',
-        sessionId,
-        text,
-        ...(attachments && attachments.length > 0 ? { attachments } : {}),
-      });
-    },
-    [clearError, sessionId],
-  );
-
   const handleChatDragOver = (event: DragEvent<HTMLDivElement>): void => {
     if (!hasDragFiles(event.dataTransfer)) {
       return;
@@ -286,39 +273,40 @@ export function ChatView({
       return;
     }
     event.preventDefault();
-    dropNonceRef.current += 1;
-    setDroppedFiles({ nonce: dropNonceRef.current, files });
+    if (canCompose(status, promptQueueing)) {
+      void addDraftFiles(sessionId, files);
+    }
   };
 
   const handleCancel = useCallback((): void => {
-    wsClient.send({ type: 'session.cancel', sessionId });
-  }, [sessionId]);
+    sendCommand({ type: 'session.cancel', sessionId }, sessionId);
+  }, [sendCommand, sessionId]);
 
   const handleReconnect = useCallback((): void => {
-    clearError();
-    wsClient.send({ type: 'session.open', sessionId });
-  }, [clearError, sessionId]);
+    clearViewError(sessionId);
+    sendCommand({ type: 'session.open', sessionId }, sessionId);
+  }, [clearViewError, sendCommand, sessionId]);
 
   const handleModeChange = useCallback(
     (mode: CoordinatorMode): void => {
-      clearError();
-      wsClient.send({ type: 'session.setMode', sessionId, mode });
+      clearViewError(sessionId);
+      sendCommand({ type: 'session.setMode', sessionId, mode }, sessionId);
     },
-    [clearError, sessionId],
+    [clearViewError, sendCommand, sessionId],
   );
 
   const handlePermissionAnswer = useCallback(
     (permissionId: string, optionId: string | null, alwaysAllow: boolean): void => {
-      clearError();
-      wsClient.send({
+      clearViewError(sessionId);
+      sendCommand({
         type: 'permission.answer',
         sessionId,
         permissionId,
         optionId,
         alwaysAllow,
-      });
+      }, sessionId);
     },
-    [clearError, sessionId],
+    [clearViewError, sendCommand, sessionId],
   );
 
   const isSessionInactive = status === 'idle' || status === 'disconnected' || status === 'error';
@@ -372,6 +360,7 @@ export function ChatView({
             item={item}
             agent={coordinatorBackend}
             expired={isSessionInactive}
+            answering={answeringPermissions.has(item.requestId)}
             onAnswer={handlePermissionAnswer}
           />
         );
@@ -475,10 +464,10 @@ export function ChatView({
             </div>
           </div>
 
-          {lastError && (
+          {sessionError && (
             <div className="mx-auto mb-2 flex w-[calc(100%-44px)] max-w-[700px] items-center justify-between gap-2 rounded-[10px] border border-err/45 bg-err/10 px-3 py-2 text-[12.5px] text-err">
-              <span className="min-w-0 truncate">{lastError}</span>
-              <button type="button" onClick={clearError} className="shrink-0 text-[11.5px] underline">
+              <span className="min-w-0 truncate">{sessionError}</span>
+              <button type="button" onClick={() => clearViewError(sessionId)} className="shrink-0 text-[11.5px] underline">
                 Dismiss
               </button>
             </div>
@@ -490,9 +479,7 @@ export function ChatView({
             status={status}
             commands={commands}
             promptQueueing={promptQueueing}
-            onSend={handleSend}
             onCancel={handleCancel}
-            droppedFiles={droppedFiles}
             inputRef={composerInputRef}
           />
         </div>

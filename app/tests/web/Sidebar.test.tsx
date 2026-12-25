@@ -9,6 +9,7 @@ import {
   type Settings,
   type WorktreeStatus,
 } from '../../shared/types.js';
+import { pushEscapeLayer } from '../../web/layout/escapeStack.js';
 import { Sidebar } from '../../web/sidebar/Sidebar.js';
 import { useAppStore } from '../../web/state/store.js';
 import { wsClient } from '../../web/state/wsClient.js';
@@ -203,6 +204,39 @@ describe('Sidebar', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Beta one/ }));
     expect(send).not.toHaveBeenCalled();
     expect(onSelect).toHaveBeenLastCalledWith('b1');
+  });
+
+  it('keeps the error of an idle session when the user opens it', () => {
+    vi.spyOn(wsClient, 'send').mockReturnValue('open-1');
+    useAppStore.setState({ errorByView: { a2: 'Checkout is already in use' } });
+    renderSidebar();
+
+    fireEvent.click(screen.getByRole('button', { name: /^Alpha new/ }));
+    expect(useAppStore.getState().errorByView).toEqual({ a2: 'Checkout is already in use' });
+  });
+
+  it('keeps Escape on the open quota popover when a provider section folds', () => {
+    useAppStore.setState({ quota: QUOTA });
+    renderSidebar();
+    const details = screen.getByTestId('quota-details');
+    const hidePopover = vi.fn();
+    Object.defineProperty(details, 'hidePopover', { value: hidePopover });
+    const toggle = (newState: 'open' | 'closed') => {
+      const event = new Event('toggle');
+      Object.defineProperty(event, 'newState', { value: newState });
+      return event;
+    };
+    const stopTurn = vi.fn();
+    const removeBase = pushEscapeLayer(stopTurn, true);
+    try {
+      fireEvent(details, toggle('open'));
+      fireEvent(within(details).getByTestId('quota-provider-agy'), toggle('closed'));
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(hidePopover).toHaveBeenCalledTimes(1);
+      expect(stopTurn).not.toHaveBeenCalled();
+    } finally {
+      removeBase();
+    }
   });
 
   it('shows a compact quota summary with grouped details, short labels and tooltips', () => {

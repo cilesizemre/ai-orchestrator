@@ -9,7 +9,7 @@ import type {
 } from '../../shared/types.js';
 import type { StageCallMeta } from '../chat/timeline.js';
 import { groupPlanStages, planTaskIsDone } from './planTasks.js';
-import { parseTokenTotal } from './usage.js';
+import { sumRoundTokens } from './usage.js';
 
 export interface CostTotal {
   basis: ActivityCostBasis | null;
@@ -47,7 +47,7 @@ export function sumCostLines(lines: CostLine[]): CostTotal[] {
 function sumTokens(activity: Activity | undefined, stages: StageView[]): number | null {
   const counts = [
     ...(activity?.coordinatorTurns ?? []).map((turn) => turn.tokens),
-    ...stages.flatMap((stage) => stage.rounds.map((round) => parseTokenTotal(round.tokens))),
+    sumRoundTokens(stages.flatMap((stage) => stage.rounds.map((round) => ({ stageId: stage.id, round })))),
   ].filter((value): value is number => value !== null);
   return counts.length > 0 ? counts.reduce((sum, value) => sum + value, 0) : null;
 }

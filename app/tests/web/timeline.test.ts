@@ -549,4 +549,26 @@ describe('buildTimeline', () => {
       { kind: 'notice', text: 'The coordinator switched the mode to auto', tone: 'info' },
     ]);
   });
+
+  it('changes a permission card only from broker events, not from a queued prompt', () => {
+    const options = [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }];
+    const permissionState = (events: LoggedEvent[]) =>
+      buildTimeline(events).flatMap((item) => (item.kind === 'permission' ? [item.state] : []));
+    const pending = [
+      promptEvent(1, 'Run the tests'),
+      makeEvent(2, 'app', 'permission.request', { permissionId: 'perm-1', toolCall: { title: 'npm test' }, options }),
+      promptEvent(3, 'Also lint'),
+      makeEvent(4, 'in', 'rpc.error', { id: 3, error: { message: 'Queued prompt failed' } }),
+    ];
+    expect(permissionState(pending)).toEqual(['pending']);
+    expect(permissionState([
+      ...pending,
+      makeEvent(5, 'app', 'permission.answered', { permissionId: 'perm-1', outcome: 'selected', optionId: 'allow' }),
+    ])).toEqual(['selected']);
+    expect(permissionState([
+      ...pending,
+      makeEvent(5, 'out', 'session/load', { id: 9, params: { sessionId: 'sess-1' } }),
+    ])).toEqual(['expired']);
+  });
 });
+

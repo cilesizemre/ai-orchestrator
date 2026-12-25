@@ -805,4 +805,51 @@ describe('panelTree', () => {
     });
     expect(nodes[0]!.collapsedSummary.status).toBe('neutral');
   });
+
+  it('sums implementer tokens once per resumed session but keeps duration and cost per attempt', () => {
+    const base = makeStage().rounds[0]!;
+    const stage = makeStage({
+      rounds: [
+        { ...base, n: 1, sessionId: 'oc-1', costUsd: 0.1, tokens: 'tokens: in 100, out 20',
+          startedAt: '2026-11-27T10:01:00.000Z', endedAt: '2026-11-27T10:01:10.000Z', backend: 'opencode' },
+        { ...base, n: 2, sessionId: 'oc-1', costUsd: 0.2, tokens: 'tokens: in 250, out 50',
+          startedAt: '2026-11-27T10:01:10.000Z', endedAt: '2026-11-27T10:01:30.000Z', backend: 'opencode' },
+      ],
+    });
+    const nodes = buildPanelTree({
+      session: makeSession(),
+      events: [promptEvent(1, 'Run the stage', '2026-11-27T10:00:01.000Z')],
+      activity: {
+        actors: [], timeline: [], files: [], cost: [], coordinatorTurns: [], warnings: [], subagents: [],
+        stages: [stage], plan: null,
+      },
+    });
+    expect(nodes[0]!.implementers[0]!.usage).toEqual({ durationMs: 30_000, tokens: 300, costUsd: expect.closeTo(0.3) });
+  });
+
+  it('counts a selected reject option as denied, not as an approval', () => {
+    const options = [
+      { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+      { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
+    ];
+    const request = (seq: number, permissionId: string, title: string) => makeEvent(seq, 'app', 'permission.request', {
+      permissionId, toolCall: { title, kind: 'execute' }, options,
+    });
+    const nodes = buildPanelTree({
+      session: makeSession({ status: 'running' }),
+      events: [
+        promptEvent(1, 'Do it'),
+        request(2, 'perm-deny', 'rm -rf build'),
+        makeEvent(3, 'app', 'permission.answered', { permissionId: 'perm-deny', outcome: 'selected', optionId: 'deny' }),
+        request(4, 'perm-allow', 'npm test'),
+        makeEvent(5, 'app', 'permission.answered', { permissionId: 'perm-allow', outcome: 'selected', optionId: 'allow' }),
+      ],
+    });
+    const approvals = nodes[0]!.coordinator.actions.filter((action) => action.kind === 'approval');
+    expect(approvals.map(({ label, status }) => ({ label, status }))).toEqual([
+      { label: 'Denied: rm -rf build', status: 'warn' },
+      { label: 'Approved: npm test', status: 'ok' },
+    ]);
+    expect(nodes[0]!.collapsedSummary.approvalCount).toBe(1);
+  });
 });

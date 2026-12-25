@@ -1,8 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { WorktreeMergeFailureReason, WorktreeMergePreview } from '../../shared/protocol.js';
-import type { Checkout, LoggedEvent, SessionStatus, StageView } from '../../shared/types.js';
-import { useAppStore } from '../state/store.js';
-import { wsClient } from '../state/wsClient.js';
+import type { Checkout, LoggedEvent, SessionStatus, StageView, WorktreeStatus } from '../../shared/types.js';
+import { useDialogEscapeLayer } from '../layout/escapeStack.js';
+import { useAppStore, worktreeActionPending } from '../state/store.js';
+import { useWorktreeStatus } from '../state/worktreeStatus.js';
 
 export interface MergeBarProps {
   sessionId: string;
@@ -60,6 +61,11 @@ function formatFailureMessage(reason: WorktreeMergeFailureReason, base: string):
   }
 }
 
+function unmergedCommitCount(status: WorktreeStatus | null): number | null {
+  const count = status?.checkoutUnmergedCommits ?? status?.unmergedCommits;
+  return typeof count === 'number' ? count : null;
+}
+
 function countLabel(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }
@@ -76,6 +82,7 @@ function MergePreviewDialog({ preview, checkout, stages, disabledReason, onClose
 }) {
   const titleId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
+  useDialogEscapeLayer(dialogRef);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -175,12 +182,12 @@ function MergePreviewDialog({ preview, checkout, stages, disabledReason, onClose
 
 export function MergeBar({ sessionId, checkout, status, events, stages }: MergeBarProps) {
   const result = useAppStore((state) => state.worktreeResultBySession[sessionId]);
-  const pending = useAppStore((state) => state.worktreePendingBySession[sessionId]);
+  const pending = useAppStore((state) => worktreeActionPending(state.requests, sessionId));
   const worktreeError = useAppStore((state) => state.worktreeErrorBySession[sessionId]);
-  const setWorktreePending = useAppStore((state) => state.setWorktreePending);
+  const sendCommand = useAppStore((state) => state.sendCommand);
   const clearWorktreeFeedback = useAppStore((state) => state.clearWorktreeFeedback);
-  const clearError = useAppStore((state) => state.clearError);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewMergedCommit, setPreviewMergedCommit] = useState<string | null>(null);
   const [previewNoop, setPreviewNoop] = useState(false);
   const [preview, setPreview] = useState<MergePreviewState>(null);
   const previewRequest = useRef<AbortController | null>(null);
@@ -210,13 +217,15 @@ export function MergeBar({ sessionId, checkout, status, events, stages }: MergeB
   const busy = pending !== undefined;
   const mergeReason = liveMergeDisabledReason(status);
   const removeReason = liveRemoveDisabledReason(status);
+  const worktreeStatus = useWorktreeStatus(removed ? null : sessionId, `${live}:${mergedCommit ?? ''}`);
+  const removableMergeCommit = unmergedCommitCount(worktreeStatus) === 0 ? mergedCommit : null;
 
   const handlePreview = async (): Promise<void> => {
     if (live || busy || removed) {
       return;
     }
-    clearError();
     clearWorktreeFeedback(sessionId);
+    setPreviewMergedCommit(mergedCommit);
     setPreviewNoop(false);
     setPreview(null);
     setPreviewOpen(true);
@@ -243,18 +252,15 @@ export function MergeBar({ sessionId, checkout, status, events, stages }: MergeB
   const handleMerge = (previewId: string): void => {
     setPreviewOpen(false);
     if (live || busy || removed) return;
-    const requestId = wsClient.send({ type: 'worktree.merge', sessionId, previewId });
-    setWorktreePending(sessionId, requestId, 'merge');
+    sendCommand({ type: 'worktree.merge', sessionId, previewId }, sessionId);
   };
 
   const handleRemove = (): void => {
     if (live || busy || removed) {
       return;
     }
-    clearError();
     clearWorktreeFeedback(sessionId);
-    const requestId = wsClient.send({ type: 'worktree.remove', sessionId });
-    setWorktreePending(sessionId, requestId, 'remove');
+    sendCommand({ type: 'worktree.remove', sessionId }, sessionId);
   };
 
   const failureReason = result && !result.ok && result.reason ? result.reason : null;
@@ -271,11 +277,11 @@ export function MergeBar({ sessionId, checkout, status, events, stages }: MergeB
       <div className="flex flex-wrap items-center gap-2">
         {removed ? (
           <span className="text-muted">Worktree and branch removed</span>
-        ) : mergedCommit ? (
+        ) : removableMergeCommit ? (
           <>
             <span className="inline-flex items-center gap-1.5 text-ok">
               <span>Merged into {checkout.base}</span>
-              <span className="font-mono text-[11px] text-muted">{mergedCommit.slice(0, 7)}</span>
+              <span className="font-mono text-[11px] text-muted">{removableMergeCommit.slice(0, 7)}</span>
             </span>
             <button
               type="button"
@@ -284,7 +290,7 @@ export function MergeBar({ sessionId, checkout, status, events, stages }: MergeB
               onClick={handleRemove}
               className={BUTTON_STYLE}
             >
-              {pending?.action === 'remove' ? 'Removing...' : 'Remove worktree and branch'}
+              {pending === 'remove' ? 'Removing...' : 'Remove worktree and branch'}
             </button>
             {removeReason && <span className="text-[11.5px] text-muted">{removeReason}</span>}
           </>
@@ -298,7 +304,7 @@ export function MergeBar({ sessionId, checkout, status, events, stages }: MergeB
               onClick={handlePreview}
               className={BUTTON_STYLE}
             >
-              {pending?.action === 'merge' ? 'Merging...' : `Merge into ${checkout.base}`}
+              {pending === 'merge' ? 'Merging...' : `Merge into ${checkout.base}`}
             </button>
             {mergeReason && <span className="text-[11.5px] text-muted">{mergeReason}</span>}
             {(previewNoop || result?.nothingToMerge) && <span role="status" className="text-muted">Nothing to merge</span>}
@@ -311,7 +317,7 @@ export function MergeBar({ sessionId, checkout, status, events, stages }: MergeB
           preview={preview}
           checkout={checkout}
           stages={stages}
-          disabledReason={mergeReason ?? (busy || removed || mergedCommit ? 'Open a new merge preview to continue' : null)}
+          disabledReason={mergeReason ?? (busy || removed || mergedCommit !== previewMergedCommit ? 'Open a new merge preview to continue' : null)}
           onClose={(nothingToMerge) => {
             previewRequest.current?.abort();
             setPreviewNoop(nothingToMerge);

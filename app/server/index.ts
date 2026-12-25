@@ -889,7 +889,7 @@ async function startLockedServer(opts: StartServerOptions, serverLock: ServerLoc
         await sessionManager.open(cmd.sessionId);
         return;
       case 'session.prompt':
-        await sessionManager.prompt(cmd.sessionId, cmd.text, cmd.attachments);
+        await sessionManager.prompt(cmd.sessionId, cmd.text, cmd.attachments, cmd.requestId);
         return;
       case 'session.cancel':
         await sessionManager.cancel(cmd.sessionId);

@@ -352,6 +352,10 @@ function assertStillOpening(active: ActiveSession): void {
   }
 }
 
+function promptNotSentError(active: ActiveSession): Error {
+  return new Error(`Session "${active.meta.title}" stopped before the prompt was sent`);
+}
+
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
     const timer = setTimeout(resolve, ms);
@@ -719,9 +723,11 @@ export class SessionManager {
       await this.setStatus(active, 'running');
       if (!active.exited && !active.closing) {
         const releaseTurn = this.claimCheckout(active.checkoutKey, checkoutOwner);
-        void this.executePromptTurn(active, input.prompt, releaseTurn, input.attachments)
+        void this.executePromptTurn(active, input.prompt, releaseTurn, input.attachments, requestId)
           .finally(releaseTurn)
           .catch((err: unknown) => this.reportFirstPromptFailure(active, err, requestId));
+      } else {
+        this.reportFirstPromptFailure(active, promptNotSentError(active), requestId);
       }
       return active.meta;
     } catch (err) {
@@ -745,9 +751,10 @@ export class SessionManager {
   }
 
   private reportFirstPromptFailure(active: ActiveSession, error: unknown, requestId: string | undefined): void {
-    if (active.closing || active.exited) return;
     const message = `The first prompt failed: ${error instanceof Error ? error.message : String(error)}`;
-    this.recordExternalEvent(active.meta.id, 'status', { status: 'error', message });
+    if (!active.closing && !active.exited) {
+      this.recordExternalEvent(active.meta.id, 'status', { status: 'error', message });
+    }
     if (requestId !== undefined) {
       this.emit({ type: 'command.error', requestId, message });
     }
@@ -917,7 +924,7 @@ export class SessionManager {
     }
   }
 
-  async prompt(id: string, text: string, attachments?: PromptAttachmentInput[]): Promise<void> {
+  async prompt(id: string, text: string, attachments?: PromptAttachmentInput[], requestId?: string): Promise<void> {
     let active = this.active.get(id);
     if (active?.starting || this.opening.has(id)) {
       throw new Error('Session is starting; try again when it is ready');
@@ -946,11 +953,11 @@ export class SessionManager {
         await this.logAppEvent(id, 'session.reopened', { reason: 'prompt' });
         this.emit({ type: 'session.updated', session: active.meta });
       }
-      if (active.closing || active.exited) return;
+      if (active.closing || active.exited) throw promptNotSentError(active);
       if (active.meta.status !== 'running' && !this.permissionBroker.hasPending(id)) {
         await this.setStatus(active, 'running');
       }
-      await this.executePromptTurn(active, text, releaseTurn, attachments);
+      await this.executePromptTurn(active, text, releaseTurn, attachments, requestId);
     } finally {
       releaseTurn();
     }
@@ -1631,9 +1638,10 @@ export class SessionManager {
     active: ActiveSession,
     text: string,
     releaseTurn: () => void,
-    attachments?: PromptAttachmentInput[],
+    attachments: PromptAttachmentInput[] | undefined,
+    requestId: string | undefined,
   ): Promise<void> {
-    if (active.closing || active.exited) return;
+    if (active.closing || active.exited) throw promptNotSentError(active);
     const client = active.client;
     const acpSessionId = active.meta.acpSessionId;
     if (!client || !acpSessionId) {
@@ -1651,11 +1659,15 @@ export class SessionManager {
           getPath: this.getPathFn,
           baseEnv: this.resolveBaseEnv(),
         });
-        if (active.closing || active.exited) return;
+        if (active.closing || active.exited) throw promptNotSentError(active);
         content = buildPromptBlocks(text, prepared.blocks);
         active.pendingPromptAttachments.push(prepared.refs);
       }
-      await this.waitForPromptCompletion(active, client.prompt(acpSessionId, content));
+      const turn = client.prompt(acpSessionId, content);
+      if (requestId !== undefined) {
+        this.emit({ type: 'prompt.accepted', requestId, sessionId: active.meta.id });
+      }
+      await this.waitForPromptCompletion(active, turn);
     } finally {
       active.inFlightPrompts -= 1;
       // Another session can start once this turn has stopped, even on an idle event callback.

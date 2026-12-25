@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { StageView } from '../../shared/types.js';
 import { workspaceSelection, type WorkspaceAction, type WorkspaceResult } from '../../shared/workspace.js';
+import { useDialogEscapeLayer } from '../layout/escapeStack.js';
 import { useAppStore } from '../state/store.js';
 
 type Selection = NonNullable<ReturnType<typeof workspaceSelection>>;
@@ -37,6 +38,7 @@ function WorkspaceConfirmation({ confirmation, onCancel, onConfirm }: {
 }) {
   const titleId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
+  useDialogEscapeLayer(dialog);
   useEffect(() => {
     const element = dialog.current;
     if (element && !element.open) element.showModal();

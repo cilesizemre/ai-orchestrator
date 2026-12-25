@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { SessionMeta } from '../../shared/types.js';
+import { useDialogEscapeLayer } from '../layout/escapeStack.js';
 import type { SessionActionPlan } from './sessionActions.js';
 
 export interface SessionActionDialogResult {
@@ -24,6 +25,7 @@ export function SessionActionDialog({
   const titleId = useId();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const handledRef = useRef(false);
+  useDialogEscapeLayer(dialogRef);
   const [removeWorktree, setRemoveWorktree] = useState(plan.defaultRemoveWorktree);
   const [remember, setRemember] = useState(false);
 

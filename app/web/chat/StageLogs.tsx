@@ -3,6 +3,7 @@ import { implementerRouteKey } from '../../shared/implementerRoutes.js';
 import type { StageLogEvent } from '../../shared/stageLogs.js';
 import type { StageView } from '../../shared/types.js';
 import { formatAccountRoute } from '../format.js';
+import { useDialogEscapeLayer } from '../layout/escapeStack.js';
 
 const BUTTON_STYLE = 'rounded-[8px] border border-line2 bg-panel2 px-2.5 py-0.5 text-[12px] font-medium text-text hover:border-accent';
 const OUTPUT_STYLE = 'm-0 whitespace-pre-wrap wrap-anywhere font-mono text-[12px] leading-relaxed';
@@ -124,6 +125,7 @@ function StageLogDialog({ sessionId, stage, initialRound, onClose }: {
   const titleId = useId();
   const [round, setRound] = useState(initialRound);
   const [attempt, setAttempt] = useState(0);
+  useDialogEscapeLayer(dialogRef);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -141,7 +143,6 @@ function StageLogDialog({ sessionId, stage, initialRound, onClose }: {
     <dialog
       ref={dialogRef}
       aria-labelledby={titleId}
-      onKeyDown={(event) => { if (event.key === 'Escape') event.stopPropagation(); }}
       onCancel={(event) => { event.preventDefault(); dismiss(); }}
       className="m-auto h-[72dvh] w-[calc(100%_-_2rem)] max-w-[800px] rounded-[12px] border border-line2 bg-panel p-0 text-text shadow-xl backdrop:bg-black/60"
     >

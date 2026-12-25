@@ -17,24 +17,28 @@ function isCatalog(value: unknown): value is Catalog {
   );
 }
 
+async function loadCatalog(): Promise<Catalog | null> {
+  const res = await fetch('/api/catalog');
+  if (!res.ok) {
+    return null;
+  }
+  const parsed: unknown = await res.json();
+  return isCatalog(parsed) ? parsed : null;
+}
+
 function fetchCatalog(): Promise<Catalog | null> {
   if (cachedCatalog !== null) {
     return Promise.resolve(cachedCatalog);
   }
   if (pendingCatalog === null) {
-    pendingCatalog = fetch('/api/catalog')
-      .then(async (res) => {
-        if (!res.ok) {
-          return null;
-        }
-        const parsed: unknown = await res.json();
-        if (!isCatalog(parsed)) {
-          return null;
-        }
-        cachedCatalog = parsed;
-        return parsed;
-      })
-      .catch(() => null);
+    const request = loadCatalog()
+      .catch(() => null)
+      .then((loaded) => {
+        if (pendingCatalog === request) pendingCatalog = null;
+        if (loaded !== null) cachedCatalog = loaded;
+        return loaded;
+      });
+    pendingCatalog = request;
   }
   return pendingCatalog;
 }

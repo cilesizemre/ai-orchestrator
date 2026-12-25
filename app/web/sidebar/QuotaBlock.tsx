@@ -1,7 +1,8 @@
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { AgyQuotaRow, ProviderQuotaAccount, QuotaView } from '../../shared/types.js';
 import { formatBackendName, formatLocalTime } from '../format.js';
+import { useEscapeLayer } from '../layout/escapeStack.js';
 import { useAppStore } from '../state/store.js';
 
 const LOW_QUOTA_PCT = 10;
@@ -334,6 +335,9 @@ export function QuotaBlock() {
   const quota = useAppStore((state) => state.quota);
   const id = useId();
   const titleId = `${id}-title`;
+  const detailsRef = useRef<HTMLElement>(null);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  useEscapeLayer(() => detailsRef.current?.hidePopover(), { enabled: detailsOpen });
   const plans = quota ? quotaPlans(quota) : [];
   const summary = quota ? quotaSummary(plans) : { text: 'Checking quota...', warning: false };
 
@@ -365,8 +369,12 @@ export function QuotaBlock() {
       </button>
 
       <section
+        ref={detailsRef}
         id={id}
         popover="auto"
+        onToggle={(event) => {
+          if (event.target === event.currentTarget) setDetailsOpen(event.newState === 'open');
+        }}
         aria-labelledby={titleId}
         data-testid="quota-details"
         className="quota-details rounded-[9px] border border-line2 bg-panel p-3 text-[13px] text-text shadow-xl"

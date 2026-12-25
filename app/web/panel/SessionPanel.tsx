@@ -5,7 +5,6 @@ import { buildTimeline, latestStageCalls } from '../chat/timeline.js';
 import { formatAccountRoute } from '../format.js';
 import { useAppStore, useSessionStageLinks, useSessionStageViews } from '../state/store.js';
 import { useWorktreeStatus } from '../state/worktreeStatus.js';
-import { wsClient } from '../state/wsClient.js';
 import { Cost } from './Cost.js';
 import { Files } from './Files.js';
 import { Plan } from './Plan.js';
@@ -201,7 +200,9 @@ export function SessionPanel({
 
   const handleReconnect = onReconnect ?? (sessionId
     ? () => {
-        wsClient.send({ type: 'session.open', sessionId });
+        const { clearViewError, sendCommand } = useAppStore.getState();
+        clearViewError(sessionId);
+        sendCommand({ type: 'session.open', sessionId }, sessionId);
       }
     : undefined);
 

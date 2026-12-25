@@ -58,6 +58,14 @@ describe('WsClient reconnects', () => {
     vi.useRealTimers();
   });
 
+  it('reports a command as queued until the socket opens and sends it', () => {
+    client.connect();
+    const requestId = client.send({ type: 'session.open', sessionId: 's-1' });
+    expect(client.isQueued(requestId)).toBe(true);
+    latestSocket().open();
+    expect(client.isQueued(requestId)).toBe(false);
+  });
+
   it('stops retrying and reports expired on close code 4401', () => {
     client.connect();
     latestSocket().serverClose(4401);
@@ -97,7 +105,15 @@ describe('AppBanners', () => {
   afterEach(() => {
     cleanup();
     window.localStorage.clear();
-    useAppStore.setState({ connection: 'connecting', settingsBackupPath: null });
+    useAppStore.setState({ connection: 'connecting', settingsBackupPath: null, lastError: null });
+  });
+
+  it('shows an error that belongs to no session until it is dismissed', () => {
+    useAppStore.setState({ lastError: 'Could not mark the session done' });
+    render(<AppBanners />);
+    expect(screen.getByTestId('app-error-banner').textContent).toContain('Could not mark the session done');
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByTestId('app-error-banner')).toBeNull();
   });
 
   it('tells the user how to recover when the session expired', () => {

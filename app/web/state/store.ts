@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { create } from 'zustand';
-import type { ServerEvent, WorktreeResultEvent } from '../../shared/protocol.js';
+import type { ClientCommand, ServerEvent, WorktreeResultEvent } from '../../shared/protocol.js';
 import type {
   Activity,
   EventPage,
@@ -11,9 +11,11 @@ import type {
   Settings,
   SettingsPatch,
   StageView,
+  Team,
 } from '../../shared/types.js';
 import type { WorkspaceAction, WorkspaceResult } from '../../shared/workspace.js';
-import type { ConnectionState } from './wsClient.js';
+import { fileToDraftAttachment, revokeDraftPreviews, type DraftAttachment } from '../chat/attachments.js';
+import { wsClient, type ClientCommandPayload, type ConnectionState } from './wsClient.js';
 
 export interface SettingsSaveError {
   error: string;
@@ -34,6 +36,236 @@ async function readSaveError(response: Response): Promise<SettingsSaveError> {
   } catch {
   }
   return { error: `Could not save settings (HTTP ${response.status}).` };
+}
+
+export const NEW_SESSION_VIEW = 'new-session';
+export const CONNECTION_LOST_MESSAGE = 'The connection to the app server was lost. Check the result before you try again.';
+
+export interface ComposerDraft {
+  text: string;
+  attachments: DraftAttachment[];
+  attachmentError: string | null;
+  pendingRequestId: string | null;
+  pendingAttachmentIds: string[];
+}
+
+export const EMPTY_DRAFT: ComposerDraft = {
+  text: '',
+  attachments: [],
+  attachmentError: null,
+  pendingRequestId: null,
+  pendingAttachmentIds: [],
+};
+
+function draftHasContent(draft: ComposerDraft | undefined): boolean {
+  return Boolean(draft && (draft.text.trim() || draft.attachments.length > 0));
+}
+
+export interface TrackedRequest {
+  type: ClientCommand['type'];
+  view: string | null;
+  sessionId: string | null;
+  permissionId: string | null;
+  launch: { team: Team; repo: string } | null;
+  awaitingReply: boolean;
+}
+
+const AWAITED_COMMANDS: ReadonlySet<ClientCommand['type']> = new Set([
+  'session.create',
+  'session.prompt',
+  'permission.answer',
+  'worktree.merge',
+  'worktree.remove',
+  'session.markDone',
+  'session.reopen',
+  'session.delete',
+]);
+
+function trackRequest(payload: ClientCommandPayload, view: string | null): TrackedRequest {
+  return {
+    type: payload.type,
+    view,
+    sessionId: 'sessionId' in payload ? payload.sessionId : null,
+    permissionId: payload.type === 'permission.answer' ? payload.permissionId : null,
+    launch: payload.type === 'session.create' ? { team: payload.team, repo: payload.repo } : null,
+    awaitingReply: AWAITED_COMMANDS.has(payload.type),
+  };
+}
+
+function isWorktreeRequest(request: TrackedRequest): boolean {
+  return request.type === 'worktree.merge' || request.type === 'worktree.remove';
+}
+
+function completesRequest(event: ServerEvent, request: TrackedRequest): boolean {
+  switch (request.type) {
+    case 'session.create':
+    case 'session.prompt':
+      return event.type === 'prompt.accepted';
+    case 'worktree.merge':
+    case 'worktree.remove':
+      return event.type === 'worktree.result';
+    case 'session.markDone':
+    case 'session.reopen':
+      return event.type === 'session.updated';
+    case 'session.delete':
+      return event.type === 'session.deleted';
+    case 'permission.answer':
+      return event.type === 'permission.resolved';
+    default:
+      return false;
+  }
+}
+
+function eventRequestIds(event: ServerEvent, requests: Record<string, TrackedRequest>): string[] {
+  if ('requestId' in event && typeof event.requestId === 'string') {
+    return requests[event.requestId] ? [event.requestId] : [];
+  }
+  if (event.type === 'permission.resolved') {
+    return Object.keys(requests).filter((id) => requests[id]!.permissionId === event.permissionId);
+  }
+  return [];
+}
+
+export function worktreeActionPending(
+  requests: Record<string, TrackedRequest>,
+  sessionId: string,
+): 'merge' | 'remove' | undefined {
+  for (const request of Object.values(requests)) {
+    if (request.awaitingReply && request.sessionId === sessionId && isWorktreeRequest(request)) {
+      return request.type === 'worktree.merge' ? 'merge' : 'remove';
+    }
+  }
+  return undefined;
+}
+
+export function pendingPermissionAnswers(requests: Record<string, TrackedRequest>, sessionId: string): Set<string> {
+  const ids = new Set<string>();
+  for (const request of Object.values(requests)) {
+    if (request.sessionId === sessionId && request.permissionId) ids.add(request.permissionId);
+  }
+  return ids;
+}
+
+interface RequestSlices {
+  requests: Record<string, TrackedRequest>;
+  draftByView: Record<string, ComposerDraft>;
+  errorByView: Record<string, string>;
+  worktreeErrorBySession: Record<string, string>;
+  lastError: string | null;
+}
+
+function copyRequestSlices(state: RequestSlices): RequestSlices {
+  return {
+    requests: { ...state.requests },
+    draftByView: { ...state.draftByView },
+    errorByView: { ...state.errorByView },
+    worktreeErrorBySession: { ...state.worktreeErrorBySession },
+    lastError: state.lastError,
+  };
+}
+
+function releaseDraft(slices: RequestSlices, view: string | null, requestId: string): ComposerDraft | null {
+  const draft = view === null ? undefined : slices.draftByView[view];
+  if (view === null || draft?.pendingRequestId !== requestId) return null;
+  slices.draftByView[view] = { ...draft, pendingRequestId: null, pendingAttachmentIds: [] };
+  return draft;
+}
+
+function failRequest(slices: RequestSlices, requestId: string, message: string): void {
+  const request = slices.requests[requestId];
+  if (!request) return;
+  delete slices.requests[requestId];
+  releaseDraft(slices, request.view, requestId);
+  if (isWorktreeRequest(request) && request.sessionId) {
+    slices.worktreeErrorBySession[request.sessionId] = message;
+  } else if (request.view !== null) {
+    slices.errorByView[request.view] = message;
+  } else {
+    slices.lastError = message;
+  }
+}
+
+function completeRequest(slices: RequestSlices, requestId: string): void {
+  const request = slices.requests[requestId];
+  if (!request) return;
+  slices.requests[requestId] = { ...request, awaitingReply: false };
+  const draft = releaseDraft(slices, request.view, requestId);
+  if (!draft || request.view === null) return;
+  const sent = new Set(draft.pendingAttachmentIds);
+  revokeDraftPreviews(draft.attachments.filter((item) => sent.has(item.id)));
+  const added = draft.attachments.filter((item) => !sent.has(item.id));
+  if (added.length === 0) delete slices.draftByView[request.view];
+  else slices.draftByView[request.view] = { ...EMPTY_DRAFT, attachments: added };
+}
+
+function attachCreatedSession(slices: RequestSlices, requestId: string, sessionId: string): void {
+  const request = slices.requests[requestId];
+  if (!request) return;
+  slices.requests[requestId] = { ...request, sessionId, view: sessionId };
+  const draft = request.view === null ? undefined : slices.draftByView[request.view];
+  if (request.view !== null && draft?.pendingRequestId === requestId) {
+    delete slices.draftByView[request.view];
+    slices.draftByView[sessionId] = draft;
+  }
+}
+
+function returnUnstartedDraft(
+  slices: RequestSlices,
+  request: TrackedRequest,
+  requestId: string,
+  sessions: Record<string, SessionMeta>,
+): void {
+  const view = request.view;
+  if (request.type !== 'session.create' || view === null || view === NEW_SESSION_VIEW) return;
+  if (sessions[view]?.acpSessionId) return;
+  const draft = slices.draftByView[view];
+  if (draft?.pendingRequestId !== requestId || draftHasContent(slices.draftByView[NEW_SESSION_VIEW])) return;
+  delete slices.draftByView[view];
+  slices.draftByView[NEW_SESSION_VIEW] = { ...draft, pendingRequestId: null, pendingAttachmentIds: [] };
+}
+
+function applyRequestEvent(slices: RequestSlices, event: ServerEvent, sessions: Record<string, SessionMeta>): void {
+  for (const requestId of eventRequestIds(event, slices.requests)) {
+    const request = slices.requests[requestId]!;
+    if (event.type === 'command.error') {
+      returnUnstartedDraft(slices, request, requestId, sessions);
+      failRequest(slices, requestId, event.message);
+    } else if (request.type === 'session.create' && event.type === 'session.updated') {
+      attachCreatedSession(slices, requestId, event.session.id);
+    } else if (request.awaitingReply && completesRequest(event, request)) {
+      completeRequest(slices, requestId);
+    }
+  }
+}
+
+function failLostRequests(slices: RequestSlices): void {
+  for (const [requestId, request] of Object.entries(slices.requests)) {
+    if (wsClient.isQueued(requestId)) continue;
+    if (request.awaitingReply) failRequest(slices, requestId, CONNECTION_LOST_MESSAGE);
+    else delete slices.requests[requestId];
+  }
+}
+
+function updateDraft(
+  drafts: Record<string, ComposerDraft>,
+  view: string,
+  change: (draft: ComposerDraft) => Partial<ComposerDraft>,
+): Record<string, ComposerDraft> {
+  const draft = drafts[view] ?? EMPTY_DRAFT;
+  return { ...drafts, [view]: { ...draft, ...change(draft) } };
+}
+
+async function readDraftFiles(files: File[]): Promise<{ added: DraftAttachment[]; error: string | null }> {
+  const added: DraftAttachment[] = [];
+  let error: string | null = null;
+  for (const file of files) {
+    try {
+      added.push(await fileToDraftAttachment(file));
+    } catch (err) {
+      error ??= err instanceof Error ? err.message : String(err);
+    }
+  }
+  return { added, error };
 }
 
 const ACTIVITY_REFRESH_DEBOUNCE_MS = 500;
@@ -82,8 +314,10 @@ export interface AppStoreState {
   quota: QuotaView | null;
   updating: boolean;
   lastError: string | null;
+  errorByView: Record<string, string>;
+  requests: Record<string, TrackedRequest>;
+  draftByView: Record<string, ComposerDraft>;
   worktreeResultBySession: Record<string, WorktreeResultEvent>;
-  worktreePendingBySession: Record<string, { requestId: string; action: 'merge' | 'remove' }>;
   worktreeErrorBySession: Record<string, string>;
 
   setConnection: (connection: ConnectionState) => void;
@@ -110,8 +344,14 @@ export interface AppStoreState {
   loadQuota: () => Promise<void>;
   loadUpdateStatus: () => Promise<void>;
   updateSettings: (patch: SettingsPatch) => Promise<SettingsSaveResult>;
-  setWorktreePending: (sessionId: string, requestId: string, action: 'merge' | 'remove') => void;
+  sendCommand: (payload: ClientCommandPayload, view: string | null) => string;
+  submitDraft: (view: string, payload: ClientCommandPayload) => string;
+  setDraftText: (view: string, text: string) => void;
+  addDraftFiles: (view: string, files: File[]) => Promise<void>;
+  removeDraftAttachment: (view: string, attachmentId: string) => void;
+  dismissAttachmentError: (view: string) => void;
   clearWorktreeFeedback: (sessionId: string) => void;
+  clearViewError: (view: string) => void;
   setError: (message: string | null) => void;
   clearError: () => void;
 }
@@ -236,13 +476,22 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   quota: null,
   updating: false,
   lastError: null,
+  errorByView: {},
+  requests: {},
+  draftByView: {},
   worktreeResultBySession: {},
-  worktreePendingBySession: {},
   worktreeErrorBySession: {},
 
   setConnection: (connection) => {
     const previous = get().connection;
     if (previous === connection) return;
+    if (connection === 'disconnected' || connection === 'expired') {
+      set((state) => {
+        const slices = copyRequestSlices(state);
+        failLostRequests(slices);
+        return slices;
+      });
+    }
     if (connection === 'disconnected' || connection === 'expired' || connection === 'connected') {
       connectionGeneration += 1;
       for (const id of liveEvents.keys()) get().mergeSessionEvents(id, takeLiveEvents(id));
@@ -329,10 +578,16 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       }
       const nextWorktreeResult = { ...state.worktreeResultBySession };
       delete nextWorktreeResult[sessionId];
-      const nextWorktreePending = { ...state.worktreePendingBySession };
-      delete nextWorktreePending[sessionId];
       const nextWorktreeError = { ...state.worktreeErrorBySession };
       delete nextWorktreeError[sessionId];
+      const nextErrors = { ...state.errorByView };
+      delete nextErrors[sessionId];
+      const nextDrafts = { ...state.draftByView };
+      revokeDraftPreviews(nextDrafts[sessionId]?.attachments ?? []);
+      delete nextDrafts[sessionId];
+      const nextRequests = Object.fromEntries(
+        Object.entries(state.requests).filter(([, request]) => request.view !== sessionId),
+      );
       return {
         sessions: nextSessions,
         sessionOrder: sortSessionIds(nextSessions),
@@ -344,15 +599,17 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         stageSessionById,
         stageIdByToolCall,
         worktreeResultBySession: nextWorktreeResult,
-        worktreePendingBySession: nextWorktreePending,
         worktreeErrorBySession: nextWorktreeError,
+        errorByView: nextErrors,
+        draftByView: nextDrafts,
+        requests: nextRequests,
         activeSessionId: state.activeSessionId === sessionId ? null : state.activeSessionId,
       };
     });
   },
 
   setActiveSession: (sessionId) => {
-    set({ activeSessionId: sessionId, lastError: null });
+    set({ activeSessionId: sessionId });
   },
 
   mergeSessionEvents: (sessionId, incoming, markLoaded = false) => {
@@ -522,6 +779,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   handleServerEvent: (event) => {
+    if (eventRequestIds(event, get().requests).length > 0) {
+      set((state) => {
+        const slices = copyRequestSlices(state);
+        applyRequestEvent(slices, event, state.sessions);
+        return slices;
+      });
+    }
     switch (event.type) {
       case 'session.updated':
         get().upsertSession(event.session);
@@ -536,7 +800,12 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         }
         return;
       case 'session.logError':
-        get().setError('Could not save session history. Close and reopen the app before continuing this session.');
+        set((state) => ({
+          errorByView: {
+            ...state.errorByView,
+            [event.sessionId]: 'Could not save session history. Close and reopen the app before continuing this session.',
+          },
+        }));
         return;
       case 'stage.updated':
         get().upsertStage(event.stage, event.sessionId, event.toolCallId);
@@ -567,40 +836,16 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         return;
       case 'worktree.result':
         set((state) => {
-          const nextPending = { ...state.worktreePendingBySession };
-          delete nextPending[event.sessionId];
           const nextErrors = { ...state.worktreeErrorBySession };
           delete nextErrors[event.sessionId];
           return {
             worktreeResultBySession: { ...state.worktreeResultBySession, [event.sessionId]: event },
-            worktreePendingBySession: nextPending,
             worktreeErrorBySession: nextErrors,
           };
         });
         return;
       case 'command.error':
-        set((state) => {
-          let matchedSessionId: string | null = null;
-          for (const [sid, pending] of Object.entries(state.worktreePendingBySession)) {
-            if (pending.requestId === event.requestId) {
-              matchedSessionId = sid;
-              break;
-            }
-          }
-          if (!matchedSessionId) {
-            return { lastError: event.message };
-          }
-          const nextPending = { ...state.worktreePendingBySession };
-          delete nextPending[matchedSessionId];
-          return {
-            lastError: event.message,
-            worktreePendingBySession: nextPending,
-            worktreeErrorBySession: {
-              ...state.worktreeErrorBySession,
-              [matchedSessionId]: event.message,
-            },
-          };
-        });
+        if (event.requestId === '') set({ lastError: event.message });
         return;
       default:
         return;
@@ -791,13 +1036,51 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
   },
 
-  setWorktreePending: (sessionId, requestId, action) => {
+  sendCommand: (payload, view) => {
+    const requestId = wsClient.send(payload);
+    set((state) => ({ requests: { ...state.requests, [requestId]: trackRequest(payload, view) } }));
+    return requestId;
+  },
+
+  submitDraft: (view, payload) => {
+    get().clearViewError(view);
+    const requestId = get().sendCommand(payload, view);
     set((state) => ({
-      worktreePendingBySession: {
-        ...state.worktreePendingBySession,
-        [sessionId]: { requestId, action },
-      },
+      draftByView: updateDraft(state.draftByView, view, (draft) => ({
+        pendingRequestId: requestId,
+        pendingAttachmentIds: draft.attachments.map((item) => item.id),
+        attachmentError: null,
+      })),
     }));
+    return requestId;
+  },
+
+  setDraftText: (view, text) => {
+    set((state) => ({ draftByView: updateDraft(state.draftByView, view, () => ({ text })) }));
+  },
+
+  addDraftFiles: async (view, files) => {
+    if (files.length === 0 || get().draftByView[view]?.pendingRequestId) return;
+    const { added, error } = await readDraftFiles(files);
+    set((state) => ({
+      draftByView: updateDraft(state.draftByView, view, (draft) => ({
+        attachments: [...draft.attachments, ...added],
+        attachmentError: error,
+      })),
+    }));
+  },
+
+  removeDraftAttachment: (view, attachmentId) => {
+    set((state) => ({
+      draftByView: updateDraft(state.draftByView, view, (draft) => {
+        revokeDraftPreviews(draft.attachments.filter((item) => item.id === attachmentId));
+        return { attachments: draft.attachments.filter((item) => item.id !== attachmentId) };
+      }),
+    }));
+  },
+
+  dismissAttachmentError: (view) => {
+    set((state) => ({ draftByView: updateDraft(state.draftByView, view, () => ({ attachmentError: null })) }));
   },
 
   clearWorktreeFeedback: (sessionId) => {
@@ -813,6 +1096,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         worktreeErrorBySession: nextErrors,
         worktreeResultBySession: nextResults,
       };
+    });
+  },
+
+  clearViewError: (view) => {
+    set((state) => {
+      if (!(view in state.errorByView)) return state;
+      const errorByView = { ...state.errorByView };
+      delete errorByView[view];
+      return { errorByView };
     });
   },
 

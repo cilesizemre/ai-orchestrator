@@ -80,8 +80,10 @@ function resetStore(): void {
     stagesById: {},
     stageIdByToolCall: {},
     worktreeResultBySession: {},
-    worktreePendingBySession: {},
     worktreeErrorBySession: {},
+    requests: {},
+    draftByView: {},
+    errorByView: {},
     lastError: null,
     settings: DEFAULT_SETTINGS,
   });

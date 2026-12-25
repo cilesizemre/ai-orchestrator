@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import type { SessionProfile, Subscription } from '../../shared/types.js';
+import { useEscapeLayer } from '../layout/escapeStack.js';
 import { settingsHash } from '../settings/settingsNavigation.js';
 import { useCliProfileNames } from './launchPreview.js';
 
@@ -72,15 +73,11 @@ export function SessionSetupMenu({
     trigger.current?.focus();
   };
 
+  useEscapeLayer(closeAndFocus, { enabled: open && !disabled });
+
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (disabled) return;
     const { key } = event;
-    if (key === 'Escape' && open) {
-      event.preventDefault();
-      event.stopPropagation();
-      closeAndFocus();
-      return;
-    }
     if (key !== 'ArrowDown' && key !== 'ArrowUp' && key !== 'Home' && key !== 'End') return;
     if (!open) {
       if (key === 'ArrowDown' || key === 'ArrowUp') {

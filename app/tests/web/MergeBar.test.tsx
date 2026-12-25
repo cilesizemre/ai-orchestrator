@@ -1,7 +1,7 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { WorktreeMergePreview } from '../../shared/protocol.js';
-import type { StageView } from '../../shared/types.js';
+import type { LoggedEvent, StageView, WorktreeStatus } from '../../shared/types.js';
 import { MergeBar, type MergeBarProps } from '../../web/chat/MergeBar.js';
 import { useAppStore } from '../../web/state/store.js';
 import { wsClient } from '../../web/state/wsClient.js';
@@ -26,6 +26,33 @@ const preview = {
   },
 } satisfies WorktreeMergePreview;
 
+function worktreeStatus(unmergedCommits: number): WorktreeStatus {
+  return {
+    isWorktree: true,
+    exists: true,
+    dirty: false,
+    unmerged: unmergedCommits > 0,
+    dirtyFiles: [],
+    unmergedCommits,
+    checkoutUnmergedCommits: unmergedCommits,
+  };
+}
+
+function routeFetch(status: WorktreeStatus, mergePreview: WorktreeMergePreview = preview) {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = String(input);
+    return Response.json(url.endsWith('/worktree-status') ? status : mergePreview);
+  });
+}
+
+const mergedEvent: LoggedEvent = {
+  seq: 1,
+  at: '2026-12-01T10:00:00.000Z',
+  dir: 'app',
+  kind: 'merge',
+  payload: { branch: 'ai/feature', base: 'main', commit: 'abc1234def' },
+};
+
 function stage(id: string, status: StageView['status'], workspaceKept = false): StageView {
   return { id, status, workspaceKept, repo: '/worktree', title: id, task: null, reason: null, rounds: [], skipped: [], files: [] };
 }
@@ -33,7 +60,7 @@ function stage(id: string, status: StageView['status'], workspaceKept = false): 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
-  useAppStore.setState({ worktreePendingBySession: {}, worktreeResultBySession: {}, worktreeErrorBySession: {} });
+  useAppStore.setState(useAppStore.getInitialState(), true);
 });
 
 it('reviews commits and current stage warnings, and sends only an explicit confirmation', async () => {
@@ -69,11 +96,11 @@ it('reviews commits and current stage warnings, and sends only an explicit confi
 });
 
 it('shows nothing to merge without enabling confirmation or cleanup', async () => {
-  vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({
+  routeFetch(worktreeStatus(0), {
     ok: true,
     nothingToMerge: true,
     summary: { ...preview.summary, commitCount: 0, changedFileCount: 0, commits: [] },
-  } satisfies WorktreeMergePreview));
+  });
   const send = vi.spyOn(wsClient, 'send');
   render(<MergeBar {...props} />);
 
@@ -86,4 +113,36 @@ it('shows nothing to merge without enabling confirmation or cleanup', async () =
   expect(screen.queryByText(/^Merged into/)).toBeNull();
   expect(screen.queryByRole('button', { name: 'Remove worktree and branch' })).toBeNull();
   expect(send).not.toHaveBeenCalled();
+});
+
+it('offers Merge again when commits land after an earlier merge', async () => {
+  routeFetch(worktreeStatus(2));
+  const send = vi.spyOn(wsClient, 'send').mockReturnValue('second-merge');
+  render(<MergeBar {...props} events={[mergedEvent]} />);
+
+  const trigger = await screen.findByRole('button', { name: 'Merge into main' });
+  expect(screen.queryByRole('button', { name: 'Remove worktree and branch' })).toBeNull();
+  fireEvent.click(trigger);
+  const confirmation = await within(screen.getByRole('dialog')).findByRole('button', { name: 'Merge into main' });
+  expect((confirmation as HTMLButtonElement).disabled).toBe(false);
+  fireEvent.click(confirmation);
+  expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'worktree.merge', sessionId: props.sessionId, previewId: preview.previewId });
+  expect(screen.getByRole('button', { name: 'Merging...' })).toBeTruthy();
+});
+
+it('offers Remove after a merge with nothing left, and shows a refused removal in the bar', async () => {
+  routeFetch(worktreeStatus(0));
+  vi.spyOn(wsClient, 'send').mockReturnValue('remove-request');
+  render(<MergeBar {...props} events={[mergedEvent]} />);
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Remove worktree and branch' }));
+  expect(screen.getByText('abc1234')).toBeTruthy();
+  act(() => useAppStore.getState().handleServerEvent({
+    type: 'command.error',
+    requestId: 'remove-request',
+    message: 'Worktree has unmerged commits',
+  }));
+  await waitFor(() => expect(screen.getByTestId('merge-feedback').textContent).toContain('Worktree has unmerged commits'));
+  expect(useAppStore.getState().errorByView).toEqual({});
+  expect(screen.getByRole('button', { name: 'Remove worktree and branch' })).toBeTruthy();
 });

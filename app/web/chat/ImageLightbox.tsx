@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
+import { useEscapeLayer } from '../layout/escapeStack.js';
 import { copyImageElement } from './clipboard.js';
 import { copyStatusLabel, useCopyFeedback } from './CopyButton.js';
 
@@ -23,12 +24,10 @@ export function ImageLightbox({ image, onClose }: ImageLightboxProps) {
     run(() => copyImageElement(imgRef.current));
   }, [run]);
 
+  useEscapeLayer(onClose);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        onClose();
-        return;
-      }
       if (isCopyShortcut(event) && !hasTextSelection()) {
         event.preventDefault();
         copyImage();

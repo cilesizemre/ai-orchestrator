@@ -26,7 +26,7 @@ export class WsClient {
   private active = false;
   private retryTimer: number | null = null;
   private retryDelayMs = RETRY_BASE_MS;
-  private readonly pendingQueue: string[] = [];
+  private readonly pendingQueue: { requestId: string; serialized: string }[] = [];
   private readonly eventListeners = new Set<(event: ServerEvent) => void>();
   private readonly stateListeners = new Set<(state: ConnectionState) => void>();
 
@@ -64,9 +64,13 @@ export class WsClient {
     if (this.socket && this.socket.readyState === WebSocket.OPEN) {
       this.socket.send(serialized);
     } else {
-      this.pendingQueue.push(serialized);
+      this.pendingQueue.push({ requestId, serialized });
     }
     return requestId;
+  }
+
+  isQueued(requestId: string): boolean {
+    return this.pendingQueue.some((item) => item.requestId === requestId);
   }
 
   onEvent(listener: (event: ServerEvent) => void): () => void {
@@ -109,9 +113,9 @@ export class WsClient {
       this.retryDelayMs = RETRY_BASE_MS;
       this.setState('connected');
       while (this.pendingQueue.length > 0 && ws.readyState === WebSocket.OPEN) {
-        const nextMsg = this.pendingQueue.shift();
-        if (nextMsg !== undefined) {
-          ws.send(nextMsg);
+        const next = this.pendingQueue.shift();
+        if (next !== undefined) {
+          ws.send(next.serialized);
         }
       }
     });

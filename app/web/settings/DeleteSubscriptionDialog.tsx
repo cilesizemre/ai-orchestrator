@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef } from 'react';
+import { useDialogEscapeLayer } from '../layout/escapeStack.js';
 
 export interface DeleteSubscriptionDialogProps {
   name: string;
@@ -40,6 +41,7 @@ export function DeleteSubscriptionDialog({
   const titleId = useId();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const handledRef = useRef(false);
+  useDialogEscapeLayer(dialogRef);
 
   useEffect(() => {
     const dialog = dialogRef.current;

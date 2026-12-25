@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { SESSION_PROFILE_NAME_LIMIT } from '../../shared/types.js';
+import { useDialogEscapeLayer } from '../layout/escapeStack.js';
 
 export function SaveSessionProfileDialog({ problem, onSave, onClose }: {
   problem: string | null;
@@ -13,6 +14,7 @@ export function SaveSessionProfileDialog({ problem, onSave, onClose }: {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const trimmedName = name.trim();
+  useDialogEscapeLayer(dialogRef);
 
   useEffect(() => {
     const dialog = dialogRef.current;

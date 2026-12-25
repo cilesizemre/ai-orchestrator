@@ -161,7 +161,7 @@ export function App() {
         const id = parseSessionIdFromHash(hash);
         const session = id ? useAppStore.getState().sessions[id] : undefined;
         if (session?.acpSessionId && (session.status === 'running' || session.status === 'waiting')) {
-          wsClient.send({ type: 'session.cancel', sessionId: session.id });
+          useAppStore.getState().sendCommand({ type: 'session.cancel', sessionId: session.id }, session.id);
         }
         return;
       }
@@ -207,15 +207,7 @@ export function App() {
   }, [handleMenuCommand]);
 
   return (
-    <div
-      className="flex h-full w-full overflow-hidden bg-win text-text"
-      onKeyDownCapture={(event) => {
-        // Let the browser dismiss the popover before window shortcuts handle Escape.
-        if (event.key === 'Escape' && event.currentTarget.querySelector('[popover]:popover-open')) {
-          event.stopPropagation();
-        }
-      }}
-    >
+    <div className="flex h-full w-full overflow-hidden bg-win text-text">
       <ResizablePanel
         side="left"
         width={fit.left}
@@ -305,8 +297,9 @@ export function App() {
             onReconnect={
               activeSessionId
                 ? () => {
-                    useAppStore.getState().clearError();
-                    wsClient.send({ type: 'session.open', sessionId: activeSessionId });
+                    const { clearViewError, sendCommand } = useAppStore.getState();
+                    clearViewError(activeSessionId);
+                    sendCommand({ type: 'session.open', sessionId: activeSessionId }, activeSessionId);
                   }
                 : undefined
             }

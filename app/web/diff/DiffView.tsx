@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { DiffHunk, DiffLine, FileDiff, StagePatchResponse } from '../../shared/types.js';
+import { useEscapeLayer } from '../layout/escapeStack.js';
 
 export type DiffMode = 'unified' | 'split';
 
@@ -223,17 +224,7 @@ export function DiffView({ stageId, title, initialFiles, onClose }: DiffViewProp
     };
   }, [initialFiles, stageId]);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [onClose]);
+  useEscapeLayer(onClose);
 
   const totals = useMemo(() => {
     let added = 0;

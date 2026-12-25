@@ -538,6 +538,51 @@ describe('session lifecycle WS and HTTP integration', () => {
     }
   });
 
+  it('tells the sender when the first and later prompts are handed to the agent', async () => {
+    const server = await startServer({
+      dataDir,
+      aiHome,
+      rootsFile,
+      baseEnv: { ...process.env, AI_ORCHESTRATOR_FAKE_AGENT: scenarioPath },
+    });
+    const client = await connectWs(server.port, server.token);
+    try {
+      client.sendCommand({
+        type: 'session.create',
+        requestId: 'create-accept',
+        repo: repoDir,
+        choice: { kind: 'current' },
+        team: AGY_TEAM,
+        prompt: 'First task',
+      });
+      const created = await client.waitForEvent(
+        (e): e is Extract<ServerEvent, { type: 'session.updated' }> =>
+          e.type === 'session.updated' && e.requestId === 'create-accept',
+      );
+      const sessionId = created.session.id;
+      const firstAccepted = await client.waitForEvent(
+        (e): e is Extract<ServerEvent, { type: 'prompt.accepted' }> =>
+          e.type === 'prompt.accepted' && e.requestId === 'create-accept',
+      );
+      expect(firstAccepted.sessionId).toBe(sessionId);
+      await client.waitForEvent(
+        (e): e is Extract<ServerEvent, { type: 'session.updated' }> =>
+          e.type === 'session.updated' && e.session.id === sessionId && e.session.status === 'idle',
+      );
+
+      client.sendCommand({ type: 'session.prompt', requestId: 'prompt-accept', sessionId, text: 'Second task' });
+      const accepted = await client.waitForEvent(
+        (e): e is Extract<ServerEvent, { type: 'prompt.accepted' }> =>
+          e.type === 'prompt.accepted' && e.requestId === 'prompt-accept',
+      );
+      expect(accepted.sessionId).toBe(sessionId);
+      expect(client.received.some((e) => e.type === 'command.error')).toBe(false);
+    } finally {
+      client.ws.close();
+      await server.close();
+    }
+  });
+
   it('rejects a new session whose attachment is over the size limit before creating it', async () => {
     const bigFile = path.join(tempDir, 'big.bin');
     const handle = await fs.open(bigFile, 'w');

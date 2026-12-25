@@ -1,6 +1,10 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Composer, type ComposerCommand } from '../../web/chat/Composer.js';
+import { canCompose, Composer, type ComposerCommand } from '../../web/chat/Composer.js';
+import { DiffView } from '../../web/diff/DiffView.js';
+import { RenameSessionDialog } from '../../web/sidebar/RenameSessionDialog.js';
+import { useAppStore } from '../../web/state/store.js';
+import { wsClient } from '../../web/state/wsClient.js';
 
 const COMMANDS: ComposerCommand[] = [
   { name: 'ai-impl', description: 'Delegate stages through impl', inputHint: null },
@@ -10,20 +14,24 @@ const COMMANDS: ComposerCommand[] = [
 
 afterEach(() => {
   cleanup();
+  useAppStore.setState(useAppStore.getInitialState(), true);
+  vi.restoreAllMocks();
 });
 
+function serverEvent(event: Parameters<ReturnType<typeof useAppStore.getState>['handleServerEvent']>[0]): void {
+  act(() => useAppStore.getState().handleServerEvent(event));
+}
+
 describe('Composer', () => {
-  it('sends message and clears input on Enter', () => {
-    const onSend = vi.fn();
-    const onCancel = vi.fn();
+  it('sends on Enter and keeps the draft until the server accepts the prompt', () => {
+    const send = vi.spyOn(wsClient, 'send').mockReturnValue('prompt-1');
     render(
       <Composer
         sessionId="sess-1"
         status="idle"
         commands={COMMANDS}
         promptQueueing={false}
-        onSend={onSend}
-        onCancel={onCancel}
+        onCancel={vi.fn()}
       />,
     );
 
@@ -31,21 +39,127 @@ describe('Composer', () => {
     fireEvent.change(textarea, { target: { value: 'Hello coordinator' } });
     fireEvent.keyDown(textarea, { key: 'Enter' });
 
-    expect(onSend).toHaveBeenCalledTimes(1);
-    expect(onSend).toHaveBeenCalledWith('Hello coordinator');
+    expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'session.prompt', sessionId: 'sess-1', text: 'Hello coordinator' });
+    expect(textarea.value).toBe('Hello coordinator');
+    expect(textarea.readOnly).toBe(true);
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    expect(send).toHaveBeenCalledTimes(1);
+
+    serverEvent({ type: 'prompt.accepted', requestId: 'prompt-1', sessionId: 'sess-1' });
     expect(textarea.value).toBe('');
+    expect(textarea.readOnly).toBe(false);
+  });
+
+  it('keeps a rejected draft and stores the error for its session only', () => {
+    vi.spyOn(wsClient, 'send').mockReturnValue('prompt-1');
+    render(
+      <Composer sessionId="sess-1" status="idle" commands={COMMANDS} promptQueueing={false} onCancel={vi.fn()} />,
+    );
+
+    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: 'Retry me' } });
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    serverEvent({ type: 'command.error', requestId: 'prompt-1', message: 'Checkout is already in use' });
+
+    expect(textarea.value).toBe('Retry me');
+    expect(textarea.readOnly).toBe(false);
+    expect(useAppStore.getState().errorByView).toEqual({ 'sess-1': 'Checkout is already in use' });
+    expect(useAppStore.getState().lastError).toBeNull();
+  });
+
+  it('routes an error that arrives after the accept to the session', () => {
+    vi.spyOn(wsClient, 'send').mockReturnValue('prompt-1');
+    render(
+      <Composer sessionId="sess-1" status="idle" commands={COMMANDS} promptQueueing={false} onCancel={vi.fn()} />,
+    );
+
+    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: 'Run it' } });
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    serverEvent({ type: 'prompt.accepted', requestId: 'prompt-1', sessionId: 'sess-1' });
+    serverEvent({ type: 'command.error', requestId: 'prompt-1', message: 'The coordinator stopped' });
+
+    expect(textarea.value).toBe('');
+    expect(useAppStore.getState().errorByView['sess-1']).toBe('The coordinator stopped');
+  });
+
+  it('keeps drafts per session across remounts', () => {
+    const { unmount } = render(
+      <Composer sessionId="sess-1" status="idle" commands={COMMANDS} promptQueueing={false} onCancel={vi.fn()} />,
+    );
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Half written' } });
+    unmount();
+
+    const { unmount: unmountOther } = render(
+      <Composer sessionId="sess-2" status="idle" commands={COMMANDS} promptQueueing={false} onCancel={vi.fn()} />,
+    );
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('');
+    unmountOther();
+
+    render(
+      <Composer sessionId="sess-1" status="idle" commands={COMMANDS} promptQueueing={false} onCancel={vi.fn()} />,
+    );
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('Half written');
+  });
+
+  it('blocks sending while a permission is waiting unless prompts can be queued', () => {
+    expect(canCompose('waiting', false)).toBe(false);
+    expect(canCompose('waiting', true)).toBe(true);
+    render(
+      <Composer sessionId="sess-1" status="waiting" commands={COMMANDS} promptQueueing={false} onCancel={vi.fn()} />,
+    );
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).disabled).toBe(true);
+  });
+
+  it('lets Escape close an open diff before it stops the running turn', () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ stageId: 'st-1', raw: '', files: [] }));
+    const onCancel = vi.fn();
+    const onCloseDiff = vi.fn();
+    const composer = (status: 'idle' | 'running') => (
+      <Composer sessionId="sess-1" status={status} commands={COMMANDS} promptQueueing={false} onCancel={onCancel} />
+    );
+    const { rerender } = render(<>{composer('idle')}<DiffView stageId="st-1" onClose={onCloseDiff} /></>);
+    rerender(<>{composer('running')}<DiffView stageId="st-1" onClose={onCloseDiff} /></>);
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onCloseDiff).toHaveBeenCalledTimes(1);
+    expect(onCancel).not.toHaveBeenCalled();
+
+    rerender(composer('running'));
+    fireEvent.keyDown(window, { key: 'Escape', repeat: true });
+    expect(onCancel).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets Escape close a modal dialog without stopping the running turn', () => {
+    const onCancel = vi.fn();
+    const onCloseDialog = vi.fn();
+    const renamed = {
+      id: 'sess-1', title: 'Old title', repo: '/repo', checkout: { kind: 'current' as const, path: '/repo', branch: 'main' },
+      team: { coordinator: { backend: 'claude' as const, model: 'opus', effort: 'high' as const, mode: 'auto' as const }, implementers: [] },
+      mode: 'auto' as const, acpSessionId: 'acp-1', status: 'running' as const,
+      createdAt: '2026-12-01T10:00:00.000Z', updatedAt: '2026-12-01T10:00:00.000Z', doneAt: null,
+    };
+    render(<>
+      <Composer sessionId="sess-1" status="running" commands={COMMANDS} promptQueueing={false} onCancel={onCancel} />
+      <RenameSessionDialog session={renamed} onClose={onCloseDialog} />
+    </>);
+
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Session title' }), { key: 'Escape' });
+    expect(onCloseDialog).toHaveBeenCalledTimes(1);
+    expect(onCancel).not.toHaveBeenCalled();
   });
 
   it('allows newline on Shift+Enter without sending', () => {
-    const onSend = vi.fn();
     const onCancel = vi.fn();
+    const send = vi.spyOn(wsClient, 'send');
     render(
       <Composer
         sessionId="sess-1"
         status="idle"
         commands={COMMANDS}
         promptQueueing={false}
-        onSend={onSend}
         onCancel={onCancel}
       />,
     );
@@ -54,13 +168,12 @@ describe('Composer', () => {
     fireEvent.change(textarea, { target: { value: 'Line 1' } });
     const notPrevented = fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: true });
 
-    expect(onSend).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
     expect(notPrevented).toBe(true);
     expect(textarea.value).toBe('Line 1');
   });
 
   it('sends cancel on Escape while running and disables input unless promptQueueing is true', () => {
-    const onSend = vi.fn();
     const onCancel = vi.fn();
     const { rerender } = render(
       <Composer
@@ -68,7 +181,6 @@ describe('Composer', () => {
         status="running"
         commands={COMMANDS}
         promptQueueing={false}
-        onSend={onSend}
         onCancel={onCancel}
       />,
     );
@@ -85,7 +197,6 @@ describe('Composer', () => {
         status="running"
         commands={COMMANDS}
         promptQueueing={true}
-        onSend={onSend}
         onCancel={onCancel}
       />,
     );
@@ -96,15 +207,14 @@ describe('Composer', () => {
   });
 
   it('lists and filters slash commands when typing /', () => {
-    const onSend = vi.fn();
     const onCancel = vi.fn();
+    const send = vi.spyOn(wsClient, 'send');
     render(
       <Composer
         sessionId="sess-1"
         status="idle"
         commands={COMMANDS}
         promptQueueing={false}
-        onSend={onSend}
         onCancel={onCancel}
       />,
     );
@@ -122,11 +232,10 @@ describe('Composer', () => {
 
     fireEvent.click(screen.getByText('/plan'));
     expect(textarea.value).toBe('/plan ');
-    expect(onSend).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('opens file matches when typing @ and inserts selected path', async () => {
-    const onSend = vi.fn();
     const onCancel = vi.fn();
     const searchFiles = vi.fn(async (q: string) =>
       ['app/web/chat/Composer.tsx', 'app/web/chat/ChatView.tsx'].filter((f) =>
@@ -140,7 +249,6 @@ describe('Composer', () => {
         status="idle"
         commands={COMMANDS}
         promptQueueing={false}
-        onSend={onSend}
         onCancel={onCancel}
         searchFiles={searchFiles}
       />,
@@ -158,17 +266,16 @@ describe('Composer', () => {
   });
 
   it('attaches an image from clipboard paste, removes chips, and sends text with attachments', async () => {
-    const onSend = vi.fn();
     render(
       <Composer
         sessionId="sess-1"
         status="idle"
         commands={COMMANDS}
         promptQueueing={false}
-        onSend={onSend}
         onCancel={vi.fn()}
       />,
     );
+    const send = vi.spyOn(wsClient, 'send').mockReturnValue('prompt-1');
 
     const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
     const pngFile = new File([new Uint8Array([137, 80, 78, 71])], 'screen.png', { type: 'image/png' });
@@ -199,23 +306,24 @@ describe('Composer', () => {
     fireEvent.change(textarea, { target: { value: 'Describe this screenshot' } });
     fireEvent.keyDown(textarea, { key: 'Enter' });
 
-    expect(onSend).toHaveBeenCalledTimes(1);
-    expect(onSend.mock.calls[0]?.[0]).toBe('Describe this screenshot');
-    expect(onSend.mock.calls[0]?.[1]).toEqual([
-      expect.objectContaining({ name: 'screen.png', mimeType: 'image/png', size: 4 }),
-    ]);
+    expect(send).toHaveBeenCalledExactlyOnceWith({
+      type: 'session.prompt',
+      sessionId: 'sess-1',
+      text: 'Describe this screenshot',
+      attachments: [expect.objectContaining({ name: 'screen.png', mimeType: 'image/png', size: 4 })],
+    });
+    expect(screen.getByText('screen.png')).toBeTruthy();
+    serverEvent({ type: 'prompt.accepted', requestId: 'prompt-1', sessionId: 'sess-1' });
     expect(screen.queryByText('screen.png')).toBeNull();
   });
 
   it('attaches copied files on paste, keeps pasted plain text as text, and supports drop and file picker', async () => {
-    const onSend = vi.fn();
     render(
       <Composer
         sessionId="sess-1"
         status="idle"
         commands={COMMANDS}
         promptQueueing={false}
-        onSend={onSend}
         onCancel={vi.fn()}
       />,
     );

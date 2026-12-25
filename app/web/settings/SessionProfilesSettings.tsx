@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { Catalog } from '../../shared/catalog.js';
+import { useDialogEscapeLayer } from '../layout/escapeStack.js';
 import { SESSION_PROFILE_NAME_LIMIT, isCoordinatorMode, type SessionProfile, type Subscription } from '../../shared/types.js';
 import { ImplementerChainEditor } from '../newSession/ImplementerChainEditor.js';
 import { implementerLabel, sessionProfileImplementerProblem } from '../newSession/implementerSelection.js';
@@ -190,6 +191,7 @@ function DeleteSessionProfileDialog({ name, onCancel, onDelete }: {
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  useDialogEscapeLayer(ref);
   useEffect(() => {
     if (ref.current && !ref.current.open) ref.current.showModal();
   }, []);

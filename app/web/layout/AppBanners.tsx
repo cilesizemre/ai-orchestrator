@@ -6,6 +6,8 @@ export function AppBanners() {
   const connection = useAppStore((state) => state.connection);
   const settingsBackupPath = useAppStore((state) => state.settingsBackupPath);
   const dismissSettingsBackup = useAppStore((state) => state.dismissSettingsBackup);
+  const appError = useAppStore((state) => state.lastError);
+  const clearError = useAppStore((state) => state.clearError);
 
   return (
     <>
@@ -31,6 +33,22 @@ export function AppBanners() {
           <button
             type="button"
             onClick={dismissSettingsBackup}
+            className="shrink-0 rounded-[8px] border border-line2 bg-panel2 px-2.5 py-0.5 text-[12px] text-muted hover:text-text"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+      {appError && (
+        <div
+          role="alert"
+          data-testid="app-error-banner"
+          className="flex items-start gap-3 border-b border-err/40 bg-err/10 px-4 py-2 text-[12.5px] text-err"
+        >
+          <span className="min-w-0 flex-1 break-words">{appError}</span>
+          <button
+            type="button"
+            onClick={clearError}
             className="shrink-0 rounded-[8px] border border-line2 bg-panel2 px-2.5 py-0.5 text-[12px] text-muted hover:text-text"
           >
             Dismiss

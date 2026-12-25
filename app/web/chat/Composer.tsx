@@ -1,5 +1,4 @@
 import {
-  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -10,16 +9,15 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from 'react';
-import type { PromptAttachmentInput, SessionStatus } from '../../shared/types.js';
+import type { SessionStatus } from '../../shared/types.js';
+import { useEscapeLayer } from '../layout/escapeStack.js';
+import { EMPTY_DRAFT, useAppStore } from '../state/store.js';
 import { AttachmentChips } from './AttachmentChips.js';
 import {
   draftToPromptInput,
   extractFilesFromClipboard,
   extractFilesFromDrop,
-  fileToDraftAttachment,
   hasDragFiles,
-  revokeDraftPreviews,
-  type DraftAttachment,
 } from './attachments.js';
 import type { AvailableCommandItem } from './timeline.js';
 
@@ -30,16 +28,14 @@ export interface ComposerProps {
   status: SessionStatus;
   commands: ComposerCommand[];
   promptQueueing: boolean;
-  onSend: (text: string, attachments?: PromptAttachmentInput[]) => void;
   onCancel: () => void;
   searchFiles?: (query: string) => Promise<string[]>;
-  droppedFiles?: { nonce: number; files: File[] } | null;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
 }
 
 export function canCompose(status: SessionStatus, promptQueueing: boolean): boolean {
   return status !== 'starting' && status !== 'disconnected' && status !== 'error' &&
-    (status !== 'running' || promptQueueing);
+    ((status !== 'running' && status !== 'waiting') || promptQueueing);
 }
 
 type ActiveTrigger =
@@ -100,32 +96,33 @@ export function Composer({
   status,
   commands,
   promptQueueing,
-  onSend,
   onCancel,
   searchFiles,
-  droppedFiles,
   inputRef,
 }: ComposerProps) {
-  const [value, setValue] = useState('');
+  const draft = useAppStore((state) => state.draftByView[sessionId] ?? EMPTY_DRAFT);
+  const submitDraft = useAppStore((state) => state.submitDraft);
+  const setDraftText = useAppStore((state) => state.setDraftText);
+  const addDraftFiles = useAppStore((state) => state.addDraftFiles);
+  const removeDraftAttachment = useAppStore((state) => state.removeDraftAttachment);
+  const dismissAttachmentError = useAppStore((state) => state.dismissAttachmentError);
   const [caret, setCaret] = useState(0);
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
   const [highlightIndex, setHighlightIndex] = useState(0);
   const [fileMatches, setFileMatches] = useState<string[]>([]);
-  const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
-  const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const localInputRef = useRef<HTMLTextAreaElement | null>(null);
   const textareaRef = inputRef ?? localInputRef;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const attachmentsRef = useRef<DraftAttachment[]>(attachments);
-  attachmentsRef.current = attachments;
-  const lastDropNonceRef = useRef<number | null>(null);
   const fileSearchSeqRef = useRef(0);
 
+  const { text: value, attachments, attachmentError } = draft;
+  const sending = draft.pendingRequestId !== null;
   const isRunning = status === 'running';
   const isDisabled = !canCompose(status, promptQueueing);
+  const canEdit = !isDisabled && !sending;
 
-  const rawTrigger = useMemo(() => (isDisabled ? null : detectTrigger(value, caret)), [isDisabled, value, caret]);
+  const rawTrigger = useMemo(() => (canEdit ? detectTrigger(value, caret) : null), [canEdit, value, caret]);
   const triggerKey = rawTrigger ? `${rawTrigger.kind}:${rawTrigger.start}:${rawTrigger.query}` : null;
   const activeTrigger = triggerKey !== null && triggerKey !== dismissedKey ? rawTrigger : null;
 
@@ -166,36 +163,13 @@ export function Composer({
         : 0;
 
   const popupOpen = activeTrigger !== null && optionCount > 0;
-  const popupOpenRef = useRef(popupOpen);
-  popupOpenRef.current = popupOpen;
-
-  const triggerKeyRef = useRef(triggerKey);
-  triggerKeyRef.current = triggerKey;
 
   useEffect(() => {
     setHighlightIndex(0);
   }, [triggerKey, optionCount]);
 
-  useEffect(() => {
-    const onWindowKeyDown = (event: globalThis.KeyboardEvent): void => {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.repeat) {
-        return;
-      }
-      if (popupOpenRef.current) {
-        event.preventDefault();
-        setDismissedKey(triggerKeyRef.current);
-        return;
-      }
-      if (isRunning) {
-        event.preventDefault();
-        onCancel();
-      }
-    };
-    window.addEventListener('keydown', onWindowKeyDown);
-    return () => {
-      window.removeEventListener('keydown', onWindowKeyDown);
-    };
-  }, [isRunning, onCancel]);
+  useEscapeLayer(() => setDismissedKey(triggerKey), { enabled: popupOpen });
+  useEscapeLayer(onCancel, { enabled: isRunning, base: true });
 
   const applySelection = (replacement: string): void => {
     if (!activeTrigger) {
@@ -203,7 +177,7 @@ export function Composer({
     }
     const nextValue = `${value.slice(0, activeTrigger.start)}${replacement}${value.slice(activeTrigger.end)}`;
     const nextCaret = activeTrigger.start + replacement.length;
-    setValue(nextValue);
+    setDraftText(sessionId, nextValue);
     setCaret(nextCaret);
     setDismissedKey(null);
     window.requestAnimationFrame(() => {
@@ -215,78 +189,29 @@ export function Composer({
     });
   };
 
-  useEffect(() => {
-    return () => {
-      revokeDraftPreviews(attachmentsRef.current);
-    };
-  }, []);
-
-  const addFiles = useCallback(async (files: File[]): Promise<void> => {
-    if (files.length === 0) {
-      return;
-    }
-    setAttachmentError(null);
-    const added: DraftAttachment[] = [];
-    const errors: string[] = [];
-    for (const file of files) {
-      try {
-        added.push(await fileToDraftAttachment(file));
-      } catch (err) {
-        errors.push(err instanceof Error ? err.message : String(err));
-      }
-    }
-    if (added.length > 0) {
-      setAttachments((prev) => [...prev, ...added]);
-    }
-    if (errors.length > 0) {
-      setAttachmentError(errors[0] ?? 'Failed to attach file');
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!droppedFiles || droppedFiles.nonce === lastDropNonceRef.current) {
-      return;
-    }
-    lastDropNonceRef.current = droppedFiles.nonce;
-    if (!isDisabled) {
-      void addFiles(droppedFiles.files);
-    }
-  }, [addFiles, droppedFiles, isDisabled]);
-
-  const removeAttachment = (id: string): void => {
-    setAttachments((prev) => {
-      const target = prev.find((item) => item.id === id);
-      if (target) {
-        revokeDraftPreviews([target]);
-      }
-      return prev.filter((item) => item.id !== id);
-    });
+  const addFiles = (files: File[]): void => {
+    void addDraftFiles(sessionId, files);
   };
 
   const submit = (): void => {
-    if (isDisabled) {
+    if (!canEdit) {
       return;
     }
     const trimmed = value.trim();
-    const currentAttachments = attachments;
-    if (!trimmed && currentAttachments.length === 0) {
+    if (!trimmed && attachments.length === 0) {
       return;
     }
-    if (currentAttachments.length > 0) {
-      onSend(trimmed, currentAttachments.map(draftToPromptInput));
-      revokeDraftPreviews(currentAttachments);
-      setAttachments([]);
-    } else {
-      onSend(trimmed);
-    }
-    setAttachmentError(null);
-    setValue('');
-    setCaret(0);
+    submitDraft(sessionId, {
+      type: 'session.prompt',
+      sessionId,
+      text: trimmed,
+      ...(attachments.length > 0 ? { attachments: attachments.map(draftToPromptInput) } : {}),
+    });
     setDismissedKey(null);
   };
 
   const handlePaste = (event: ClipboardEvent<HTMLTextAreaElement>): void => {
-    if (isDisabled) {
+    if (!canEdit) {
       return;
     }
     const files = extractFilesFromClipboard(event.clipboardData);
@@ -294,19 +219,19 @@ export function Composer({
       return;
     }
     event.preventDefault();
-    void addFiles(files);
+    addFiles(files);
   };
 
   const handleFileInputChange = (event: ChangeEvent<HTMLInputElement>): void => {
     const files = event.target.files ? Array.from(event.target.files) : [];
     event.target.value = '';
-    if (!isDisabled && files.length > 0) {
-      void addFiles(files);
+    if (canEdit && files.length > 0) {
+      addFiles(files);
     }
   };
 
   const handleDragOver = (event: DragEvent<HTMLDivElement>): void => {
-    if (isDisabled || !hasDragFiles(event.dataTransfer)) {
+    if (!canEdit || !hasDragFiles(event.dataTransfer)) {
       return;
     }
     event.preventDefault();
@@ -329,15 +254,15 @@ export function Composer({
     }
     event.preventDefault();
     event.stopPropagation();
-    if (!isDisabled) {
-      void addFiles(files);
+    if (canEdit) {
+      addFiles(files);
     }
   };
 
   const handleChange = (event: ChangeEvent<HTMLTextAreaElement>): void => {
     const nextText = event.target.value;
     const nextCaret = event.target.selectionStart ?? nextText.length;
-    setValue(nextText);
+    setDraftText(sessionId, nextText);
     setCaret(nextCaret);
     setDismissedKey(null);
   };
@@ -385,9 +310,11 @@ export function Composer({
       ? 'Starting session...'
       : isRunning && !promptQueueing
         ? 'Waiting for response... (Esc to cancel)'
-        : status === 'disconnected' || status === 'error'
-          ? 'Session disconnected'
-          : 'Message the coordinator... (/ commands · @ files)';
+        : status === 'waiting' && !promptQueueing
+          ? 'Answer the permission request first'
+          : status === 'disconnected' || status === 'error'
+            ? 'Session disconnected'
+            : 'Message the coordinator... (/ commands · @ files)';
 
   return (
     <div className="relative mx-auto mb-[18px] w-[calc(100%-44px)] max-w-[700px] shrink-0">
@@ -444,14 +371,15 @@ export function Composer({
         <AttachmentChips
           attachments={attachments}
           error={attachmentError}
-          onRemove={removeAttachment}
-          onDismissError={() => setAttachmentError(null)}
+          onRemove={(id) => removeDraftAttachment(sessionId, id)}
+          onDismissError={() => dismissAttachmentError(sessionId)}
         />
         <textarea
           ref={textareaRef}
           rows={2}
           value={value}
           disabled={isDisabled}
+          readOnly={sending}
           onChange={handleChange}
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
@@ -473,7 +401,7 @@ export function Composer({
         <div className="mt-2 flex items-center gap-2">
           <button
             type="button"
-            disabled={isDisabled}
+            disabled={!canEdit}
             aria-label="Attach files"
             title="Attach files"
             onClick={() => fileInputRef.current?.click()}
@@ -497,11 +425,11 @@ export function Composer({
           <span className="flex-1" />
           <button
             type="button"
-            disabled={isDisabled || (value.trim().length === 0 && attachments.length === 0)}
+            disabled={!canEdit || (value.trim().length === 0 && attachments.length === 0)}
             onClick={submit}
             className="inline-flex items-center gap-1.5 rounded-[8px] border border-line2 bg-panel2 px-3 py-1 text-[12.5px] font-medium text-text hover:border-accent disabled:cursor-not-allowed disabled:opacity-45"
           >
-            <span>⏎ Send</span>
+            <span>{sending ? 'Sending...' : '⏎ Send'}</span>
           </button>
         </div>
       </div>

@@ -1,3 +1,4 @@
+import { CUMULATIVE_BACKENDS, isLater, type CostObservation } from '../../server/activity/implementerCosts.js';
 import type { CoordinatorTurn } from '../../shared/types.js';
 
 export interface UsageSummary {
@@ -35,6 +36,30 @@ export function durationBetween(startedAt: string | null, endedAt: string | null
     return null;
   }
   return end - start;
+}
+
+function backendSessionKey({ round }: CostObservation): string | null {
+  return CUMULATIVE_BACKENDS.has(round.backend) && round.sessionId ? `${round.backend}:${round.sessionId}` : null;
+}
+
+export function latestRoundPerSession(observations: CostObservation[]): CostObservation[] {
+  const latestBySession = new Map<string, CostObservation>();
+  const standalone: CostObservation[] = [];
+  for (const observation of observations) {
+    const key = backendSessionKey(observation);
+    if (key === null) {
+      standalone.push(observation);
+      continue;
+    }
+    const previous = latestBySession.get(key);
+    if (!previous || isLater(observation, previous)) latestBySession.set(key, observation);
+  }
+  return [...standalone, ...latestBySession.values()];
+}
+
+export function sumRoundTokens(observations: CostObservation[]): number | null {
+  const counted = observations.filter(({ round }) => parseTokenTotal(round.tokens) !== null);
+  return sumNullable(latestRoundPerSession(counted).map(({ round }) => parseTokenTotal(round.tokens)));
 }
 
 function sumNullable(values: Array<number | null>): number | null {

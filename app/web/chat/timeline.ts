@@ -24,6 +24,18 @@ export interface ToolCallView {
 
 export type PermissionItemState = 'pending' | 'selected' | 'cancelled' | 'expired' | 'auto';
 
+export function isAllowOptionKind(kind: string): boolean {
+  return kind === 'allow_once' || kind === 'allow_always';
+}
+
+export function selectedPermissionOption(
+  item: Pick<PermissionItem, 'options' | 'selectedOptionId'>,
+): PermissionOptionView | undefined {
+  return item.selectedOptionId === null
+    ? undefined
+    : item.options.find((option) => option.optionId === item.selectedOptionId);
+}
+
 export interface PermissionItem {
   kind: 'permission';
   requestId: string;
@@ -1060,7 +1072,6 @@ export function buildTimeline(events: LoggedEvent[], modes: readonly ModeOption[
 
       if (event.kind === 'session/prompt' && isRecord(payload.params)) {
         if (activeTurn) root.endTurn(activeTurn);
-        root.expirePendingPermissions();
         if (typeof payload.params.sessionId === 'string' && rootSessionId === null) {
           rootSessionId = payload.params.sessionId;
         }
@@ -1094,7 +1105,6 @@ export function buildTimeline(events: LoggedEvent[], modes: readonly ModeOption[
         if (link) stageLinks.set(link.stageId, link);
       } else if (event.kind === 'status') {
         if (payload.status === 'error' && typeof payload.message === 'string' && payload.message) {
-          root.expirePendingPermissions();
           root.addNotice(payload.message, 'error');
         } else if (payload.status === 'disconnected') {
           root.expirePendingPermissions();
@@ -1182,7 +1192,6 @@ export function buildTimeline(events: LoggedEvent[], modes: readonly ModeOption[
           turn.prompt.failure = message || 'The coordinator could not complete the prompt.';
         }
         if (turn && turn === activeTurn) {
-          root.expirePendingPermissions();
           root.endTurn(turn);
           activeTurn = null;
         }

@@ -17,8 +17,10 @@ import {
 } from '../../shared/types.js';
 import {
   buildTimeline,
+  isAllowOptionKind,
   latestStageCalls,
   resolveStageId,
+  selectedPermissionOption,
   type ChatItem,
   type PermissionItem,
   type StageCallMeta,
@@ -30,6 +32,7 @@ import {
   durationBetween,
   emptyUsage,
   parseTokenTotal,
+  sumRoundTokens,
   sumUsage,
   summarizeCoordinatorTurns,
   type UsageSummary,
@@ -710,12 +713,36 @@ function buildImplementerBranch(
     toolStopped: presentation.toolStopped,
     nextAction: presentation.nextAction,
     canViewDiff: presentation.canViewDiff,
-    usage: sumUsage(attempts.map((attempt) => ({
-      durationMs: attempt.durationMs,
-      tokens: attempt.tokenTotal,
-      costUsd: attempt.costBasis || attempt.costLowerBound ? null : attempt.costUsd,
-    }))),
+    usage: {
+      ...sumUsage(attempts.map((attempt) => ({
+        durationMs: attempt.durationMs,
+        tokens: null,
+        costUsd: attempt.costBasis || attempt.costLowerBound ? null : attempt.costUsd,
+      }))),
+      tokens: sumRoundTokens(presentation.rounds.map((round) => ({ stageId: key, round }))),
+    },
   };
+}
+
+function permissionOutcome(
+  item: PermissionItem,
+  state: Exclude<PermissionItem['state'], 'pending'>,
+): { label: string; allowed: boolean } {
+  switch (state) {
+    case 'auto':
+      return { label: 'Auto-allowed', allowed: true };
+    case 'expired':
+      return { label: 'Expired', allowed: false };
+    case 'cancelled':
+      return { label: 'Denied', allowed: false };
+    case 'selected': {
+      const option = selectedPermissionOption(item);
+      if (!option) return { label: 'Answered', allowed: false };
+      return isAllowOptionKind(option.kind)
+        ? { label: 'Approved', allowed: true }
+        : { label: 'Denied', allowed: false };
+    }
+  }
 }
 
 function buildCoordinatorBranch(
@@ -824,23 +851,16 @@ function buildCoordinatorBranch(
           toolKind: item.toolKind,
         };
       } else {
-        if (effectiveState === 'selected' || effectiveState === 'auto') {
+        const outcome = permissionOutcome(item, effectiveState);
+        if (outcome.allowed) {
           approvalCount += 1;
         }
-        const prefix =
-          effectiveState === 'auto'
-            ? 'Auto-allowed'
-            : effectiveState === 'selected'
-              ? 'Approved'
-              : effectiveState === 'expired'
-                ? 'Expired'
-                : 'Denied';
         actions.push({
           id: `perm-${item.requestId}-${i}`,
           kind: 'approval',
-          label: `${prefix}: ${item.title}`,
+          label: `${outcome.label}: ${item.title}`,
           detail: item.detail,
-          status: effectiveState === 'cancelled' || effectiveState === 'expired' ? 'warn' : 'ok',
+          status: outcome.allowed ? 'ok' : 'warn',
         });
       }
     }

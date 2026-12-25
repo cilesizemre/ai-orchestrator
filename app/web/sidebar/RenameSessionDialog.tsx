@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { MAX_SESSION_TITLE_LENGTH, normalizeSessionTitle } from '../../shared/sessionTitle.js';
 import type { SessionMeta } from '../../shared/types.js';
+import { useDialogEscapeLayer } from '../layout/escapeStack.js';
 import { useAppStore } from '../state/store.js';
 import { wsClient } from '../state/wsClient.js';
 
@@ -13,6 +14,7 @@ export function RenameSessionDialog({ session, onClose }: { session: SessionMeta
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const validTitle = normalizeSessionTitle(title);
+  useDialogEscapeLayer(dialogRef);
 
   useEffect(() => {
     const dialog = dialogRef.current;

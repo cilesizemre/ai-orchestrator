@@ -11,6 +11,7 @@ import {
 } from '../../shared/repoStages.js';
 import type { RepoInfo } from '../../shared/types.js';
 import { copyText } from '../chat/clipboard.js';
+import { useDialogEscapeLayer } from '../layout/escapeStack.js';
 import { useAppStore } from '../state/store.js';
 
 const BUTTON = 'rounded-[8px] border border-line2 bg-panel2 px-2.5 py-1 text-[12px] text-muted hover:text-text disabled:opacity-50';
@@ -116,6 +117,7 @@ function PruneDialog({ repo, onCancel, onDone }: {
   const [preview, setPreview] = useState<PrunePreview | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  useDialogEscapeLayer(dialogRef);
 
   useEffect(() => {
     const dialog = dialogRef.current;

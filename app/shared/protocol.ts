@@ -237,6 +237,12 @@ export interface SessionDeletedEvent {
   requestId?: string;
 }
 
+export interface PromptAcceptedEvent {
+  type: 'prompt.accepted';
+  requestId: string;
+  sessionId: string;
+}
+
 export interface CommandErrorEvent {
   type: 'command.error';
   requestId: string;
@@ -255,4 +261,5 @@ export type ServerEvent =
   | QuotaUpdatedEvent
   | UpdateStatusEvent
   | WorktreeResultEvent
+  | PromptAcceptedEvent
   | CommandErrorEvent;

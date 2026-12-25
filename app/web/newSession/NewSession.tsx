@@ -17,12 +17,9 @@ import {
   draftToPromptInput,
   extractFilesFromClipboard,
   extractFilesFromDrop,
-  fileToDraftAttachment,
   hasDragFiles,
-  revokeDraftPreviews,
-  type DraftAttachment,
 } from '../chat/attachments.js';
-import { isSettingsSaveError, useAppStore } from '../state/store.js';
+import { EMPTY_DRAFT, isSettingsSaveError, NEW_SESSION_VIEW, useAppStore } from '../state/store.js';
 import { wsClient } from '../state/wsClient.js';
 import { FirstRunSetupCheck } from '../settings/SetupCheck.js';
 import { settingsHash } from '../settings/settingsNavigation.js';
@@ -75,9 +72,18 @@ export function NewSession({ rightOpen, onToggleRight, onSessionCreated, onTeamP
   const settings = useAppStore((state) => state.settings);
   const sessions = useAppStore((state) => state.sessions);
   const updateSettings = useAppStore((state) => state.updateSettings);
-  const clearError = useAppStore((state) => state.clearError);
+  const draft = useAppStore((state) => state.draftByView[NEW_SESSION_VIEW] ?? EMPTY_DRAFT);
+  const submitError = useAppStore((state) => state.errorByView[NEW_SESSION_VIEW] ?? null);
+  const submitDraft = useAppStore((state) => state.submitDraft);
+  const setDraftText = useAppStore((state) => state.setDraftText);
+  const addDraftFiles = useAppStore((state) => state.addDraftFiles);
+  const removeDraftAttachment = useAppStore((state) => state.removeDraftAttachment);
+  const dismissAttachmentError = useAppStore((state) => state.dismissAttachmentError);
+  const clearViewError = useAppStore((state) => state.clearViewError);
+  const { text: prompt, attachments, attachmentError } = draft;
+  const submitting = draft.pendingRequestId !== null;
+  const clearSubmitError = (): void => clearViewError(NEW_SESSION_VIEW);
 
-  const [prompt, setPrompt] = useState('');
   const [repos, setRepos] = useState<RepoInfo[]>([]);
   const [reposLoading, setReposLoading] = useState(true);
   const [repoSetup, setRepoSetup] = useState<RepoSetup | null>(null);
@@ -103,20 +109,13 @@ export function NewSession({ rightOpen, onToggleRight, onSessionCreated, onTeamP
   const [folded, setFolded] = useState<boolean>(() => settings?.teamPickerFolded ?? false);
   const [preflight, setPreflight] = useState<{ subscriptionId: string; result: PreflightResult } | null>(null);
   const [preflightNonce, setPreflightNonce] = useState(0);
-  const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
   const [startReview, setStartReview] = useState<{ key: string; message: string } | null>(null);
-  const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
-  const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const attachmentsRef = useRef<DraftAttachment[]>(attachments);
-  attachmentsRef.current = attachments;
 
   const repoTouchedRef = useRef(false);
   const foldedTouchedRef = useRef(false);
-  const pendingRequestRef = useRef<{ id: string; team: Team; repo: string } | null>(null);
   const queuedStartRef = useRef<{ key: string; team: string | null } | null>(null);
   const selectedRepoInfo = useMemo(
     () => repos.find((repo) => repo.path === selectedRepo),
@@ -322,63 +321,20 @@ export function NewSession({ rightOpen, onToggleRight, onSessionCreated, onTeamP
 
   useEffect(() => {
     return wsClient.onEvent((event) => {
-      const request = pendingRequestRef.current;
-      if (!request) {
-        return;
-      }
-      if (event.type === 'session.updated' && event.requestId === request.id) {
-        pendingRequestRef.current = null;
-        setSubmitting(false);
-        setSubmitError(null);
-        void updateSettings(settingsAfterStart(request.team, request.repo));
-        onSessionCreated(event.session.id);
-        return;
-      }
-      if (event.type === 'command.error' && event.requestId === request.id) {
-        pendingRequestRef.current = null;
-        setSubmitting(false);
-        setSubmitError(event.message);
-        setSlugRevision((revision) => revision + 1);
-      }
+      if (event.type !== 'session.updated' || !event.requestId) return;
+      const launch = useAppStore.getState().requests[event.requestId]?.launch;
+      if (!launch) return;
+      void updateSettings(settingsAfterStart(launch.team, launch.repo));
+      onSessionCreated(event.session.id);
     });
   }, [onSessionCreated, updateSettings]);
 
   useEffect(() => {
-    return () => {
-      revokeDraftPreviews(attachmentsRef.current);
-    };
-  }, []);
+    if (submitError) setSlugRevision((revision) => revision + 1);
+  }, [submitError]);
 
-  const addFiles = async (files: File[]): Promise<void> => {
-    if (files.length === 0) {
-      return;
-    }
-    setAttachmentError(null);
-    const added: DraftAttachment[] = [];
-    const errors: string[] = [];
-    for (const file of files) {
-      try {
-        added.push(await fileToDraftAttachment(file));
-      } catch (err) {
-        errors.push(err instanceof Error ? err.message : String(err));
-      }
-    }
-    if (added.length > 0) {
-      setAttachments((prev) => [...prev, ...added]);
-    }
-    if (errors.length > 0) {
-      setAttachmentError(errors[0] ?? 'Failed to attach file');
-    }
-  };
-
-  const removeAttachment = (id: string): void => {
-    setAttachments((prev) => {
-      const target = prev.find((item) => item.id === id);
-      if (target) {
-        revokeDraftPreviews([target]);
-      }
-      return prev.filter((item) => item.id !== id);
-    });
+  const addFiles = (files: File[]): void => {
+    void addDraftFiles(NEW_SESSION_VIEW, files);
   };
 
   const slugPreview = useMemo(() => previewSlug(prompt || attachments[0]?.name || ''), [prompt, attachments]);
@@ -404,7 +360,7 @@ export function NewSession({ rightOpen, onToggleRight, onSessionCreated, onTeamP
       setSelectedRepo(preferredRepo.path);
       repoTouchedRef.current = true;
       setEditedTeam(null);
-      setSubmitError(null);
+      clearSubmitError();
       setFolderError(null);
       queuedStartRef.current = null;
     }
@@ -461,7 +417,7 @@ export function NewSession({ rightOpen, onToggleRight, onSessionCreated, onTeamP
   const startKey = JSON.stringify([selectedRepo, selectionKey, profileRevision, choice, prompt, attachments.map((item) => item.id)]);
 
   const handleStart = (): void => {
-    if (!canStart || !team || pendingRequestRef.current) {
+    if (!canStart || !team) {
       return;
     }
     setStartReview(null);
@@ -473,10 +429,7 @@ export function NewSession({ rightOpen, onToggleRight, onSessionCreated, onTeamP
           ? { kind: 'worktree', slug: choice.slug.trim() }
           : { kind: 'worktree' };
 
-    clearError();
-    setSubmitError(null);
-    setSubmitting(true);
-    const id = wsClient.send({
+    submitDraft(NEW_SESSION_VIEW, {
       type: 'session.create',
       repo: selectedRepo,
       choice: choiceToSend,
@@ -484,7 +437,6 @@ export function NewSession({ rightOpen, onToggleRight, onSessionCreated, onTeamP
       prompt: trimmedPrompt,
       ...(attachments.length > 0 ? { attachments: attachments.map(draftToPromptInput) } : {}),
     });
-    pendingRequestRef.current = { id, team, repo: selectedRepo };
   };
 
   useEffect(() => {
@@ -515,14 +467,14 @@ export function NewSession({ rightOpen, onToggleRight, onSessionCreated, onTeamP
       return;
     }
     event.preventDefault();
-    void addFiles(files);
+    addFiles(files);
   };
 
   const handleFileInputChange = (event: ChangeEvent<HTMLInputElement>): void => {
     const files = event.target.files ? Array.from(event.target.files) : [];
     event.target.value = '';
     if (!submitting && files.length > 0) {
-      void addFiles(files);
+      addFiles(files);
     }
   };
 
@@ -549,7 +501,7 @@ export function NewSession({ rightOpen, onToggleRight, onSessionCreated, onTeamP
     }
     event.preventDefault();
     if (!submitting) {
-      void addFiles(files);
+      addFiles(files);
     }
   };
 
@@ -576,7 +528,7 @@ export function NewSession({ rightOpen, onToggleRight, onSessionCreated, onTeamP
     setProfileSelection(selection);
     setProfileRevision((current) => current + 1);
     setEditedTeam(null);
-    setSubmitError(null);
+    clearSubmitError();
   };
 
   const handleSaveProfile = (): void => {
@@ -605,7 +557,7 @@ export function NewSession({ rightOpen, onToggleRight, onSessionCreated, onTeamP
     queuedStartRef.current = null;
     setSelectedRepo(nextRepo);
     setEditedTeam(null);
-    setSubmitError(null);
+    clearSubmitError();
   };
 
   const handleToggleFold = (): void => {
@@ -685,8 +637,8 @@ export function NewSession({ rightOpen, onToggleRight, onSessionCreated, onTeamP
             <AttachmentChips
               attachments={attachments}
               error={attachmentError}
-              onRemove={removeAttachment}
-              onDismissError={() => setAttachmentError(null)}
+              onRemove={(id) => removeDraftAttachment(NEW_SESSION_VIEW, id)}
+              onDismissError={() => dismissAttachmentError(NEW_SESSION_VIEW)}
             />
             <textarea
               rows={2}
@@ -695,7 +647,7 @@ export function NewSession({ rightOpen, onToggleRight, onSessionCreated, onTeamP
               placeholder="Describe the task..."
               value={prompt}
               disabled={submitting}
-              onChange={(event) => setPrompt(event.target.value)}
+              onChange={(event) => setDraftText(NEW_SESSION_VIEW, event.target.value)}
               onKeyDown={handlePromptKeyDown}
               onPaste={handlePromptPaste}
               className="min-h-[52px] w-full resize-none bg-transparent text-[15px] leading-relaxed text-text placeholder:text-dim focus:outline-none disabled:opacity-60"
@@ -739,7 +691,7 @@ export function NewSession({ rightOpen, onToggleRight, onSessionCreated, onTeamP
                 slugProblemId={invalidSlug || suggestion ? slugProblemId : undefined}
                 onChange={(nextChoice) => {
                   setChoice(nextChoice);
-                  setSubmitError(null);
+                  clearSubmitError();
                 }}
               />
               <span className="flex-1" />
@@ -781,7 +733,7 @@ export function NewSession({ rightOpen, onToggleRight, onSessionCreated, onTeamP
                   className="text-accent hover:underline"
                   onClick={() => {
                     setChoice({ kind: 'worktree', slug: suggestion });
-                    setSubmitError(null);
+                    clearSubmitError();
                   }}
                 >
                   Use {suggestion}

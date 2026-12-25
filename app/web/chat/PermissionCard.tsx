@@ -1,7 +1,7 @@
-import { useEffect, useState, type KeyboardEvent } from 'react';
+import type { KeyboardEvent } from 'react';
 import type { PermissionOptionView, PermissionRulePreview } from '../../shared/protocol.js';
 import type { Backend } from '../../shared/types.js';
-import type { PermissionItem } from './timeline.js';
+import { isAllowOptionKind, selectedPermissionOption, type PermissionItem } from './timeline.js';
 
 export const PERMISSION_SETTINGS_HASH = '#/settings/permissions';
 
@@ -9,6 +9,7 @@ export interface PermissionCardProps {
   item: PermissionItem;
   agent: Backend;
   expired?: boolean;
+  answering?: boolean;
   onAnswer: (permissionId: string, optionId: string | null, alwaysAllow: boolean) => void;
 }
 
@@ -21,10 +22,6 @@ const SETTINGS_HINT = 'Remove it in Settings > Permissions.';
 
 function findAllowOnceOption(options: PermissionOptionView[]): PermissionOptionView | null {
   return options.find((opt) => opt.kind === 'allow_once') ?? null;
-}
-
-function isAllowKind(kind: string): boolean {
-  return kind === 'allow_once' || kind === 'allow_always';
 }
 
 function agentRememberText(option: PermissionOptionView, agent: Backend): ButtonText {
@@ -82,20 +79,12 @@ function appRememberText(rule: PermissionRulePreview): ButtonText {
   };
 }
 
-export function PermissionCard({ item, agent, expired = false, onAnswer }: PermissionCardProps) {
-  const [submitted, setSubmitted] = useState(false);
-
-  useEffect(() => {
-    setSubmitted(false);
-  }, [item.requestId]);
-
+export function PermissionCard({ item, agent, expired = false, answering = false, onAnswer }: PermissionCardProps) {
   const effectiveState = item.state === 'pending' && expired ? 'expired' : item.state;
   const agentRemembers = item.options.some((opt) => opt.kind === 'allow_always');
   const allowOnceOption = findAllowOnceOption(item.options);
   const appRemember = !agentRemembers && allowOnceOption && item.rule ? appRememberText(item.rule) : null;
-  const selectedOption = item.selectedOptionId
-    ? item.options.find((opt) => opt.optionId === item.selectedOptionId)
-    : undefined;
+  const selectedOption = selectedPermissionOption(item);
 
   const borderStyle =
     effectiveState === 'pending'
@@ -105,10 +94,9 @@ export function PermissionCard({ item, agent, expired = false, onAnswer }: Permi
         : 'border-line2 bg-panel';
 
   const handleChoose = (optionId: string, alwaysAllow: boolean): void => {
-    if (submitted || effectiveState !== 'pending' || !item.requestId) {
+    if (answering || effectiveState !== 'pending' || !item.requestId) {
       return;
     }
-    setSubmitted(true);
     onAnswer(item.requestId, optionId, alwaysAllow);
   };
 
@@ -138,7 +126,7 @@ export function PermissionCard({ item, agent, expired = false, onAnswer }: Permi
           className={`h-2 w-2 shrink-0 rounded-full ${
             effectiveState === 'pending'
               ? 'bg-warn'
-              : effectiveState === 'auto' || (effectiveState === 'selected' && selectedOption && isAllowKind(selectedOption.kind))
+              : effectiveState === 'auto' || (effectiveState === 'selected' && selectedOption && isAllowOptionKind(selectedOption.kind))
                 ? 'bg-ok'
                 : 'bg-dim'
           }`}
@@ -165,12 +153,12 @@ export function PermissionCard({ item, agent, expired = false, onAnswer }: Permi
                 key={option.optionId}
                 type="button"
                 data-permission-option={option.kind}
-                disabled={submitted}
+                disabled={answering}
                 title={text.description}
                 aria-description={text.description}
                 onClick={() => handleChoose(option.optionId, false)}
                 className={`max-w-full truncate rounded-[8px] border px-3 py-1 text-[12.5px] font-medium disabled:cursor-not-allowed disabled:opacity-50 ${
-                  isAllowKind(option.kind)
+                  isAllowOptionKind(option.kind)
                     ? 'border-accent bg-panel2 text-text hover:border-accent'
                     : 'border-line2 bg-panel text-muted hover:border-line2 hover:text-text'
                 }`}
@@ -182,7 +170,7 @@ export function PermissionCard({ item, agent, expired = false, onAnswer }: Permi
           {allowOnceOption && appRemember && (
             <button
               type="button"
-              disabled={submitted}
+              disabled={answering}
               title={appRemember.description}
               aria-description={appRemember.description}
               onClick={() => handleChoose(allowOnceOption.optionId, true)}
