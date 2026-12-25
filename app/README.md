@@ -10,14 +10,14 @@ npm --prefix app run build
 npm --prefix app run package
 ```
 
-`npm --prefix app run package` produces a locally signed macOS app bundle at `app/release/mac-arm64/ai-orchestrator.app`. The ad hoc signature enables macOS notifications without requiring an Apple signing certificate.
+`npm --prefix app run package` produces a locally signed macOS app bundle at `app/release/mac-arm64/ai-orchestrator.app` (`app/release/mac/` on Intel). The ad hoc signature enables macOS notifications without requiring an Apple signing certificate.
 `npm --prefix app run install-app` installs that bundle in `~/Applications` and uses `python3` on `PATH` for atomic replacement.
 
 ## Run
 
 After running `./install.sh` from the repo root:
 
-- `ai-orchestrator` opens `app/release/mac-arm64/ai-orchestrator.app` if it exists, or starts the dev build with `npm --prefix app run start`.
+- `ai-orchestrator` opens `~/Applications/ai-orchestrator.app` if it exists. Else it opens the bundle in `app/release/mac*/` (`mac-arm64` on Apple silicon, `mac` on Intel). Else it starts the dev build with `npm --prefix app run start`.
 - `ai-orchestrator --browser` starts the local loopback server (`127.0.0.1`) and opens the UI in the default browser.
 - `npm --prefix app run dev` builds and launches Electron directly.
 

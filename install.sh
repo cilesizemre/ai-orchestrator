@@ -319,7 +319,7 @@ install_desktop_app() {
     return 0
   fi
   if [ ! -d "$REPO/app/node_modules" ]; then
-    echo "install: skipped the desktop app (run npm --prefix app install first)"
+    echo "install: skipped the desktop app (run npm --prefix app ci first)"
     [ "$APP_MODE" != force ]
     return
   fi

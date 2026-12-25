@@ -201,7 +201,12 @@ impl plan show
   - Exit 2 with `cannot create the lock` is a filesystem error, such as a read-only `.git`. Tell the user.
 - `--allow "flutter analyze*"` lets the child run a project command. Add only commands the user allows. The built-in denies still win.
 - Allow only project tools (analyzers, tests). An allowed command can still read outside the repo through `$VAR` expansion.
-- A pattern with a trailing `*` allows that command with any arguments. A pattern without `*` allows only that exact command. Every backend reads it this way: DeepSeek through Claude Code permission rules, opencode as a shell glob, codex with fnmatch, agy through its child guard.
+- A pattern with a trailing `*` allows that command with any arguments. A pattern without `*` allows only that exact command. DeepSeek, opencode and agy read it this way: DeepSeek through Claude Code permission rules, opencode as a shell glob, agy through its child guard.
+- Codex reads it differently:
+  - It matches the pattern with fnmatch against the whole command line. Wildcards work anywhere in the pattern.
+  - Paths such as `./script`, programs inside the repo, shells, `env`, `xargs` and the other built-in denies stay denied, even with `--allow`.
+  - `node` runs only as `node --test`. `python` and `python3` run only with `-m pytest` or `-m unittest`. They still need `--allow`, and inline code is denied.
+  - Shell syntax in arguments is denied. `--allow` cannot add git commands beyond `status`, `diff`, `log` and `show`.
 
 ## Permission modes
 
@@ -253,13 +258,13 @@ Then come notes, the report, child stderr on failure, changes this round, change
 |------|---------|------------|
 | 0 | ok | Verify. |
 | 1 | internal error in impl | Read stderr. Run `impl status`. Tell the user. |
-| 2 | usage or tooling problem | Fix the command, or tell the user what is missing. |
+| 2 | usage or tooling problem, or a provider this release does not support (such as Claude) | Fix the command, or tell the user what is missing. |
 | 3 | repo not allowed | Stop. Tell the user. |
 | 4 | credentials missing, before or during the round | Tell the user which backend. Use another one meanwhile. |
 | 5 | child failed, or its output is incomplete | Read the notes, stderr and partial changes. Resume with feedback or another pick. |
 | 6 | impl saw a model that is not the expected one (a model it could not see is only a WARNING) | Stop. Tell the user. The changes are not published. They stay in `<state>/checkout` as untrusted. `impl workspace <stage-id> show` lists them. |
 | 7 | lock held by a live run, or by a run on another host (a dry run says `lock_held`) | Wait for that run to end, then retry. Do not remove the lock yourself. impl removes a lock whose owner died. |
-| 8 | Pick is outside the configured chain, or uses a provider this release does not support | Pick an exact supported route. |
+| 8 | Pick does not fit the configured chain: a route outside it, picks out of chain order, a duplicate pick, an ambiguous account, or a model the account does not allow | Pick an exact route from the chain, in chain order. |
 | 9 | every pick out of quota (`all_quota`), or a private workspace is kept (`workspace_kept`, or `impl resume` refused a kept workspace), or an unfinished publish blocks the stage | See below. |
 | 129, 130, 143 | impl was stopped by HUP, INT (Ctrl-C) or TERM (`interrupted`) | Tell the user. The workspace is kept. Run `impl workspace <stage-id> show`. |
 
@@ -337,7 +342,7 @@ Exit 9 has two cases.
 - Check `git status` for anything the summary did not explain. Edits the user made during the stage show there too; they are not the implementer's.
 - Check that the diff adds no comment lines.
 - Run the project's own checks yourself.
-  - Unity: compile through Unity MCP. Under agy, the `unity-mcp` server is set up for the arrows project. With no Unity MCP, say that the compile was not verified. Never run headless Unity.
+  - Unity: compile through Unity MCP. Under agy, `unity-mcp` is available only in projects that set it up. With no Unity MCP, say that the compile was not verified. Never run headless Unity.
   - Others: the analyzer or tests the user allows.
 - After Unity imports the changes, look at every `WARNING: .meta touched` file.
 - Agent-tool stages have no impl snapshot. Note `git status` and the diff before you delegate, so you have a base.
@@ -351,7 +356,7 @@ Exit 9 has two cases.
   - Another backend starts fresh with the round-1 prompt, a "Previous rounds" note and the feedback. The note is left out when no earlier round's work is in the tree.
 - Raise the model or the effort when a round missed things.
 - Max 3 rounds per stage. Then escalate: a stronger pick, then you write it yourself.
-- Agent-tool stages: feedback through SendMessage or a fresh agent. Escalate sonnet -> opus -> fable. Then write it yourself.
+- Agent-tool stages: feedback through SendMessage or a fresh agent. Escalate sonnet -> opus. Then write it yourself.
 
 ## After each stage
 

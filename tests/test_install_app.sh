@@ -206,3 +206,77 @@ test_install_app_keeps_default_build() {
   assert_eq "-f $dest
 -u $build" "$(cat "$ls_log")" "lsregister registers the install and unregisters the build copy"
 }
+
+copy_install_script() {
+  mkdir -p "$1/app/scripts"
+  cp "$REPO/app/scripts/install-app.sh" "$1/app/scripts/install-app.sh"
+}
+
+test_install_app_finds_intel_build() {
+  local rc=0 fake_repo="$TEST_TMP/repo" dest="$HOME/Applications/ai-orchestrator.app"
+  local build="$TEST_TMP/repo/app/release/mac/ai-orchestrator.app"
+  local ls_stub="$TEST_TMP/lsregister" md_stub="$TEST_TMP/mdimport" ls_log="$TEST_TMP/ls.log"
+  copy_install_script "$fake_repo"
+  make_fake_bundle "$build" "3.0.0"
+  make_tool_stub "$ls_stub" "$ls_log" 0
+  make_tool_stub "$md_stub" "$TEST_TMP/md.log" 0
+
+  AIO_LSREGISTER="$ls_stub" AIO_MDIMPORT="$md_stub" \
+    bash "$fake_repo/app/scripts/install-app.sh" >"$TEST_TMP/out" 2>"$TEST_TMP/err" || rc=$?
+  assert_eq 0 "$rc" "install-app exit"
+  assert_eq "" "$(cat "$TEST_TMP/err")" "no stderr"
+  assert_eq '3.0.0' "$("$dest/Contents/MacOS/ai-orchestrator")" "installs the Intel build"
+  assert_eq "-f $dest
+-u $build" "$(cat "$ls_log")" "lsregister registers the install and unregisters the build copy"
+}
+
+test_install_app_without_build_fails() {
+  local rc=0 fake_repo="$TEST_TMP/repo"
+  copy_install_script "$fake_repo"
+
+  AIO_LSREGISTER='' AIO_MDIMPORT='' \
+    bash "$fake_repo/app/scripts/install-app.sh" >"$TEST_TMP/out" 2>"$TEST_TMP/err" || rc=$?
+  assert_eq 1 "$rc" "no build exit"
+  assert_eq "install-app: bundle not found: $fake_repo/app/release/mac*/ai-orchestrator.app" "$(cat "$TEST_TMP/err")" "no build error"
+  assert_no_file "$HOME/Applications/ai-orchestrator.app"
+}
+
+test_install_app_refuses_several_builds() {
+  local rc=0 fake_repo="$TEST_TMP/repo" dest="$HOME/Applications/ai-orchestrator.app"
+  local arm="$TEST_TMP/repo/app/release/mac-arm64/ai-orchestrator.app"
+  local intel="$TEST_TMP/repo/app/release/mac/ai-orchestrator.app"
+  copy_install_script "$fake_repo"
+  make_fake_bundle "$dest" "1.0.0"
+  make_fake_bundle "$arm" "2.0.0"
+  make_fake_bundle "$intel" "3.0.0"
+
+  AIO_LSREGISTER='' AIO_MDIMPORT='' \
+    bash "$fake_repo/app/scripts/install-app.sh" >"$TEST_TMP/out" 2>"$TEST_TMP/err" || rc=$?
+  assert_eq 1 "$rc" "several builds exit"
+  assert_eq "install-app: more than one bundle found; pass the one to install as an argument:" "$(head -n 1 "$TEST_TMP/err")" "several builds error"
+  assert_eq 3 "$(wc -l <"$TEST_TMP/err" | tr -d ' ')" "several builds error lines"
+  grep -qxF "  $arm" "$TEST_TMP/err" || fail "arm64 build not listed"
+  grep -qxF "  $intel" "$TEST_TMP/err" || fail "Intel build not listed"
+  assert_eq '1.0.0' "$("$dest/Contents/MacOS/ai-orchestrator")" "original bundle still runs"
+  assert_no_tmp_bundles
+}
+
+test_install_app_explicit_build_with_several_builds() {
+  local rc=0 fake_repo="$TEST_TMP/repo" dest="$HOME/Applications/ai-orchestrator.app"
+  local arm="$TEST_TMP/repo/app/release/mac-arm64/ai-orchestrator.app"
+  local intel="$TEST_TMP/repo/app/release/mac/ai-orchestrator.app"
+  local ls_stub="$TEST_TMP/lsregister" md_stub="$TEST_TMP/mdimport" ls_log="$TEST_TMP/ls.log"
+  copy_install_script "$fake_repo"
+  make_fake_bundle "$arm" "2.0.0"
+  make_fake_bundle "$intel" "3.0.0"
+  make_tool_stub "$ls_stub" "$ls_log" 0
+  make_tool_stub "$md_stub" "$TEST_TMP/md.log" 0
+
+  AIO_LSREGISTER="$ls_stub" AIO_MDIMPORT="$md_stub" \
+    bash "$fake_repo/app/scripts/install-app.sh" "$arm" >"$TEST_TMP/out" 2>"$TEST_TMP/err" || rc=$?
+  assert_eq 0 "$rc" "explicit build exit"
+  assert_eq "" "$(cat "$TEST_TMP/err")" "no stderr"
+  assert_eq '2.0.0' "$("$dest/Contents/MacOS/ai-orchestrator")" "installs the named build"
+  assert_eq "-f $dest
+-u $arm" "$(cat "$ls_log")" "lsregister unregisters the named build copy"
+}

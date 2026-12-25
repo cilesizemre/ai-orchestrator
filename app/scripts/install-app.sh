@@ -4,8 +4,8 @@ unset CDPATH
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO="$(cd "$SCRIPT_DIR/../.." && pwd -P)"
-DEFAULT_SRC="$REPO/app/release/mac-arm64/ai-orchestrator.app"
-SRC="${1:-$DEFAULT_SRC}"
+RELEASE_BUNDLES=()
+SRC="${1:-}"
 DEST_DIR="$HOME/Applications"
 DEST="$DEST_DIR/ai-orchestrator.app"
 STAGING_DIR=""
@@ -30,6 +30,42 @@ register_tool() {
   fi
 }
 
+find_release_bundles() {
+  local bundle
+  for bundle in "$REPO"/app/release/mac*/ai-orchestrator.app; do
+    if [ -d "$bundle" ]; then
+      RELEASE_BUNDLES+=("$bundle")
+    fi
+  done
+}
+
+is_release_bundle() {
+  local bundle
+  for bundle in ${RELEASE_BUNDLES[@]+"${RELEASE_BUNDLES[@]}"}; do
+    if [ "$1" = "$bundle" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+find_release_bundles
+if [ -z "$SRC" ]; then
+  case ${#RELEASE_BUNDLES[@]} in
+    0)
+      printf 'install-app: bundle not found: %s\n' "$REPO/app/release/mac*/ai-orchestrator.app" >&2
+      exit 1
+      ;;
+    1)
+      SRC=${RELEASE_BUNDLES[0]}
+      ;;
+    *)
+      printf 'install-app: more than one bundle found; pass the one to install as an argument:\n' >&2
+      printf '  %s\n' "${RELEASE_BUNDLES[@]}" >&2
+      exit 1
+      ;;
+  esac
+fi
 if [ ! -d "$SRC" ]; then
   printf 'install-app: bundle not found: %s\n' "$SRC" >&2
   exit 1
@@ -88,6 +124,6 @@ PY
 register_tool lsregister "$LSREGISTER" -f "$DEST"
 register_tool mdimport "$MDIMPORT" "$DEST"
 
-if [ "$SRC" = "$DEFAULT_SRC" ]; then
+if is_release_bundle "$SRC"; then
   register_tool lsregister "$LSREGISTER" -u "$SRC"
 fi

@@ -45,9 +45,38 @@ test_private_state_tightens_existing_dirs() {
   assert_eq 700 "$(mode_of "$STATE")" "existing state root"
   stage=$(only_stage)
   chmod 755 "$STATE" "$stage"
-  "$IMPL" changes "${stage##*/}" >"$TEST_TMP/out" 2>"$TEST_TMP/err" || fail "changes failed: $(cat "$TEST_TMP/err")"
+  "$IMPL" changes "${stage##*/}" --live >"$TEST_TMP/out" 2>"$TEST_TMP/err" || fail "changes --live failed: $(cat "$TEST_TMP/err")"
   assert_eq 700 "$(mode_of "$STATE")" "state root on a later command"
   assert_eq 700 "$(mode_of "$stage")" "existing stage dir"
+}
+
+test_private_state_changes_only_reads() {
+  local rc=0 stage
+  umask 022
+  impl_env
+  make_repo "$TEST_TMP/repo"
+  impl_run --pick stub:x:low || rc=$?
+  assert_eq 0 "$rc" "run exit"
+  stage=$(only_stage)
+  chmod 755 "$STATE" "$stage"
+  "$IMPL" changes "${stage##*/}" >"$TEST_TMP/out" 2>"$TEST_TMP/err" || fail "changes failed: $(cat "$TEST_TMP/err")"
+  assert_eq 755 "$(mode_of "$STATE")" "state root after changes"
+  assert_eq 755 "$(mode_of "$stage")" "stage dir after changes"
+  assert_eq "" "$(cat "$TEST_TMP/err")" "changes stderr"
+}
+
+test_private_state_workspace_show_only_reads() {
+  local rc=0 stage
+  umask 022
+  impl_env
+  make_repo "$TEST_TMP/repo"
+  impl_run --pick stub:x:low || rc=$?
+  assert_eq 0 "$rc" "run exit"
+  stage=$(only_stage)
+  chmod 755 "$STATE" "$stage"
+  "$IMPL" workspace "${stage##*/}" show >"$TEST_TMP/out" 2>"$TEST_TMP/err" || fail "workspace show failed: $(cat "$TEST_TMP/err")"
+  assert_eq 755 "$(mode_of "$STATE")" "state root after workspace show"
+  assert_eq 755 "$(mode_of "$stage")" "stage dir after workspace show"
 }
 
 test_private_state_redacts_canaries() {

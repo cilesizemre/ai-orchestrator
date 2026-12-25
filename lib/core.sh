@@ -1758,7 +1758,7 @@ cmd_changes() {
     cmd_changes_live "$id"
     return
   fi
-  stage_state_dir "$id"
+  stage_state_dir "$id" read-only
   REPO=$(cat "$SDIR/repo")
   stage_changing_note
   ROUND=$(max_round "$SDIR")
@@ -2103,7 +2103,11 @@ cmd_workspace() {
   need_jq
   need_workspace_tools
   status_check_stage "$1" "$STAGE_REPO_ARG"
-  stage_state_dir "$1"
+  if [ "$2" = show ]; then
+    stage_state_dir "$1" read-only
+  else
+    stage_state_dir "$1"
+  fi
   case $2 in
     show) workspace_show ;;
     recover) workspace_recover ;;

@@ -452,7 +452,7 @@ test_install_skips_desktop_app_without_node_modules() {
 
   PATH="$TEST_TMP/stub-bin:$PATH" "$fake_repo/install.sh" >"$TEST_TMP/out" 2>"$TEST_TMP/err" || rc=$?
   assert_eq 0 "$rc" "install exit without node_modules"
-  assert_eq "install: skipped the desktop app (run npm --prefix app install first)" "$(cat "$TEST_TMP/out")" "skip message"
+  assert_eq "install: skipped the desktop app (run npm --prefix app ci first)" "$(cat "$TEST_TMP/out")" "skip message"
   assert_eq "" "$(cat "$TEST_TMP/err")" "no stderr without node_modules"
   assert_no_file "$npm_log"
 }
