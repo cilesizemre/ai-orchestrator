@@ -281,3 +281,47 @@ test_deepseek_named_rejects_native_credentials_before_launch() {
   assert_eq 2 "$rc" "a configuration with native credentials must not bind"
   assert_eq invalid_profile "$SUBSCRIPTION_BIND_PROBLEM"
 }
+
+test_deepseek_named_runs_prelaunch_before_the_round() {
+  local stage rc=0
+  cs_setup
+  export AI_ORCHESTRATOR_DATA_DIR="$TEST_TMP/settings" AI_ORCHESTRATOR_ROOTS_FILE="$TEST_TMP/roots"
+  export PRELAUNCH_LOG="$TEST_TMP/prelaunch.log" AI_IMPL_ROUTES_JSON='{"schema":1,"routes":[
+    {"backend":"deepseek","subscriptionId":"work","maxEffort":null,"allowFixed":false},
+    {"backend":"deepseek","subscriptionId":"personal","maxEffort":null,"allowFixed":false}]}'
+  printf '%s\n' "$TEST_TMP" > "$AI_ORCHESTRATOR_ROOTS_FILE"
+  mkdir "$AI_ORCHESTRATOR_DATA_DIR"
+  printf 'Run fixture pre-launch.\n' > "$TEST_TMP/prompt.md"
+  cs_prelaunch_settings 'printf "pre|%s|%s\n" "$CLAUDE_CONFIG_DIR" "$CUSTOM_TOKEN" >>"$PRELAUNCH_LOG"'
+  "$IMPL_HOME/bin/impl" run "$TEST_TMP/prompt.md" --repo "$REPO" --pick deepseek@work:pro:high \
+    > "$TEST_TMP/run" 2> "$TEST_TMP/trace" || fail "work run: $(cat "$TEST_TMP/run" "$TEST_TMP/trace")"
+  assert_eq "pre|$HOME/.claude-impl-accounts/deepseek/work|private-custom-override" "$(cat "$PRELAUNCH_LOG")" \
+    "pre-launch env"
+  jq -e '.credential == "work" and .scope' "$TEST_TMP/provider.json" >/dev/null || fail "work account did not run"
+  cs_no_secrets "$TEST_TMP/run" "$TEST_TMP/trace"
+  rm -rf "$STATE" "$TEST_TMP/provider.json"
+  : > "$PRELAUNCH_LOG"
+  cs_prelaunch_settings 'echo pre >>"$PRELAUNCH_LOG"; exit 3'
+  "$IMPL_HOME/bin/impl" run "$TEST_TMP/prompt.md" --repo "$REPO" \
+    --pick deepseek@work:pro:high --pick deepseek@personal:pro:high > "$TEST_TMP/run" 2> "$TEST_TMP/trace" || rc=$?
+  assert_eq 0 "$rc" "fallback run: $(cat "$TEST_TMP/run" "$TEST_TMP/trace")"
+  assert_eq pre "$(cat "$PRELAUNCH_LOG")" "failed pre-launch ran once"
+  grep -F 'pre-launch command for deepseek@work failed (exit 3)' "$TEST_TMP/trace" >/dev/null ||
+    fail "missing pre-launch failure: $(cat "$TEST_TMP/trace")"
+  jq -e '.credential == "personal"' "$TEST_TMP/provider.json" >/dev/null || fail "fallback did not run Personal"
+  stage=$(only_stage)
+  assert_eq 1 "$(ls -d "$stage"/round-* | wc -l | tr -d ' ')" "the failed pre-launch started no round"
+  cs_no_secrets "$TEST_TMP/run" "$TEST_TMP/trace" "$stage/round-1/child.out" "$stage/round-1/stderr.log"
+}
+
+cs_prelaunch_settings() {
+  jq -n --arg command "$1" '{
+    subscriptions: (["work", "personal"] | map({
+      backend:"deepseek", id:., name:., enabled:true, isDefault:false, showQuota:true,
+      configDir:null, models:["pro"], keychainService:("ds-" + . + "-keychain"),
+      preLaunchCommand:(if . == "work" then $command else null end),
+      env:{CUSTOM_TOKEN:"private-custom-override"}
+    }))
+  }' > "$AI_ORCHESTRATOR_DATA_DIR/settings.json"
+  chmod 600 "$AI_ORCHESTRATOR_DATA_DIR/settings.json"
+}

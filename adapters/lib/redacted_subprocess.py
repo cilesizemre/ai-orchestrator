@@ -1,13 +1,14 @@
 """Forward provider streams while masking configured credential literals."""
 
-from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
+import select
 import subprocess
 
 
 _READ_SIZE = 32 * 1024
+_EXIT_POLL_SECONDS = 0.1
 _MAX_JSON_PREFIX = 256
 _JSON_PUNCTUATION = re.compile(rb'["{}\[\],:]')
 _STRING_DELIMITER = re.compile(rb'\\[\s\S]?|"')
@@ -275,19 +276,37 @@ def _write_all(fd, data):
         pending = pending[os.write(fd, pending):]
 
 
-def _forward(source, target, redactions):
-    with source:
-        pending = b''
+class _Stream:
+    def __init__(self, source, target, redactions):
+        self.source = source
+        self.target = target
+        self.redactions = redactions
+        self.pending = b''
+
+    def forward(self, chunk):
+        output, self.pending = self.redactions.consume(self.pending + chunk, final=not chunk)
         try:
-            while True:
-                chunk = os.read(source.fileno(), _READ_SIZE)
-                output, pending = redactions.consume(pending + chunk, final=not chunk)
-                _write_all(target, output)
-                if not chunk:
-                    return
+            _write_all(self.target, output)
         except BrokenPipeError:
-            # Closing this read end restores the child's native broken-pipe behavior.
+            return False
+        return bool(chunk)
+
+
+def _forward(child, streams):
+    open_streams = {stream.source.fileno(): stream for stream in streams}
+    while open_streams:
+        exited = child.poll() is not None
+        ready, _, _ = select.select(list(open_streams), [], [], 0 if exited else _EXIT_POLL_SECONDS)
+        if exited and not ready:
+            for stream in open_streams.values():
+                stream.forward(b'')
+                stream.source.close()
             return
+        for fd in ready:
+            stream = open_streams[fd]
+            if not stream.forward(os.read(fd, _READ_SIZE)):
+                stream.source.close()
+                del open_streams[fd]
 
 
 def run_redacted(command, env, secrets, *, json_stdout=False):
@@ -299,12 +318,6 @@ def run_redacted(command, env, secrets, *, json_stdout=False):
     else:
         stdout = _JsonOutput(_Redactions(secrets, json_variants=False), redactions) if json_stdout else redactions
         with subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
-            with ThreadPoolExecutor(max_workers=2) as worker:
-                forwarders = (
-                    worker.submit(_forward, child.stdout, 1, stdout),
-                    worker.submit(_forward, child.stderr, 2, redactions),
-                )
-                for forwarder in forwarders:
-                    forwarder.result()
+            _forward(child, (_Stream(child.stdout, 1, stdout), _Stream(child.stderr, 2, redactions)))
             status = child.wait()
     return status if status >= 0 else 128 - status

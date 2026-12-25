@@ -210,3 +210,93 @@ test_impl_subscription_routes_check_reports_account_readiness_and_masks_bind_out
   assert_eq $'bind work\nbind personal\ncheck personal' "$(cat "$TEST_TMP/calls")"
   ir_clean_output
 }
+
+iu_env() {
+  impl_env
+  make_repo "$TEST_TMP/repo"
+  export AI_ORCHESTRATOR_DATA_DIR="$TEST_TMP/desktop"
+  mkdir "$AI_ORCHESTRATOR_DATA_DIR"
+  jq -n '{subscriptions: ([["work", {CODEX_HOME: "~/work-codex", AUTH_TOKEN: "fixture-private-auth"}], ["broken", {}]]
+    | map({id: .[0], name: ("Codex " + .[0]), backend: "codex", enabled: true, isDefault: false, showQuota: true,
+      configDir: null, keychainService: null, preLaunchCommand: null, models: null, env: .[1]}))}' \
+    >"$AI_ORCHESTRATOR_DATA_DIR/settings.json"
+  chmod 600 "$AI_ORCHESTRATOR_DATA_DIR/settings.json"
+  cp "$REPO/tests/stub-adapter.sh" "$IMPL_ADAPTER_DIR/codex.sh"
+  cp "$REPO/tests/stub-adapter.sh" "$IMPL_ADAPTER_DIR/opencode.sh"
+  cat >>"$IMPL_ADAPTER_DIR/codex.sh" <<'BASH'
+
+. "$IMPL_HOME/adapters/lib/subscription-directory.sh"
+IU_HOME=""
+
+adapter_bind_subscription() {
+  subscription_directory CODEX_HOME "$HOME/.codex" "$1" codex || return "$?"
+  IU_HOME=$SUBSCRIPTION_DIRECTORY
+}
+
+adapter_usage() { echo "codex: home ${IU_HOME:-${CODEX_HOME:-default}}"; }
+BASH
+  cat >>"$IMPL_ADAPTER_DIR/opencode.sh" <<'BASH'
+
+adapter_usage() {
+  echo "opencode: data ${XDG_DATA_HOME:-default}"
+  echo "second line"
+}
+BASH
+  export CODEX_HOME="$HOME/outer-codex" XDG_DATA_HOME="$HOME/outer-data"
+  ir_routes codex@work codex@broken codex@missing opencode
+}
+
+iu_usage() {
+  "$IMPL" usage "$@" >"$TEST_TMP/out" 2>"$TEST_TMP/err"
+}
+
+test_impl_subscription_routes_usage_binds_each_route_account() {
+  local rc=0
+  iu_env
+  iu_usage || rc=$?
+  assert_eq 2 "$rc" "a failed route makes usage fail"
+  assert_eq "codex@work: home $HOME/work-codex
+codex@broken: set CODEX_HOME on this subscription and sign in with codex login using that directory
+codex@missing: subscriptions: subscription missing was not found
+opencode: data $HOME/outer-data
+opencode: second line" "$(cat "$TEST_TMP/out")" "usage by route"
+  ir_clean_output
+}
+
+test_impl_subscription_routes_usage_accepts_a_route_or_backend_argument() {
+  local rc=0
+  iu_env
+  iu_usage codex@work || fail "exact route: $(cat "$TEST_TMP/out" "$TEST_TMP/err")"
+  assert_eq "codex@work: home $HOME/work-codex" "$(cat "$TEST_TMP/out")" "exact route"
+  iu_usage codex || rc=$?
+  assert_eq 2 "$rc" "backend argument includes the broken route"
+  assert_eq "codex@work: home $HOME/work-codex
+codex@broken: set CODEX_HOME on this subscription and sign in with codex login using that directory
+codex@missing: subscriptions: subscription missing was not found" "$(cat "$TEST_TMP/out")" "backend routes"
+  rc=0
+  iu_usage codex@other || rc=$?
+  assert_eq 8 "$rc" "route outside the chain"
+  grep -F "route codex@other is not in this session's chain" "$TEST_TMP/err" >/dev/null || fail "missing route error"
+  iu_usage stub || fail "backend outside the chain: $(cat "$TEST_TMP/out" "$TEST_TMP/err")"
+  assert_eq "stub: no quota API (quota is detected when a run fails)" "$(cat "$TEST_TMP/out")" "default backend"
+  unset AI_IMPL_ROUTES_JSON
+  AI_IMPL_CHAIN=codex iu_usage || fail "legacy usage: $(cat "$TEST_TMP/out" "$TEST_TMP/err")"
+  assert_eq "codex: home $HOME/outer-codex" "$(cat "$TEST_TMP/out")" "legacy usage"
+}
+
+test_impl_subscription_routes_usage_report_reads_route_accounts() {
+  iu_env
+  "$IMPL" usage --repo "$TEST_TMP/repo" --json >"$TEST_TMP/out" 2>"$TEST_TMP/err" ||
+    fail "usage report: $(cat "$TEST_TMP/out" "$TEST_TMP/err")"
+  jq -e --arg home "$HOME" '[.live[] | {backend, route, text}] == [
+    {backend: "codex", route: "codex@work", text: "codex@work: home \($home)/work-codex"},
+    {backend: "codex", route: "codex@broken",
+     text: "codex@broken: set CODEX_HOME on this subscription and sign in with codex login using that directory"},
+    {backend: "codex", route: "codex@missing", text: "codex@missing: subscriptions: subscription missing was not found"},
+    {backend: "opencode", route: "opencode", text: "opencode: data \($home)/outer-data\nopencode: second line"}]
+  ' "$TEST_TMP/out" >/dev/null || fail "report live quota is not per route: $(jq -c .live "$TEST_TMP/out")"
+  "$IMPL" usage codex --repo "$TEST_TMP/repo" >"$TEST_TMP/out" 2>"$TEST_TMP/err" || fail "text report failed"
+  grep -F "  codex@work: home $HOME/work-codex" "$TEST_TMP/out" >/dev/null || fail "text report: $(cat "$TEST_TMP/out")"
+  if grep -F "opencode:" "$TEST_TMP/out" >/dev/null; then fail "backend filter ignored in report"; fi
+  ir_clean_output
+}

@@ -79,6 +79,9 @@ The implementer never sees this conversation. The prompt holds:
 - Give a fallback pick on another configured account or backend in the same command when available.
   `impl run p.md --pick opencode:mid:high --pick agy:neon:high`
 - Run `impl usage` before each stage. Do not lead with a backend that is nearly out.
+  - It shows each route in the chain with its own account, for example `codex@work:`. Pass a route or a backend to see only that one.
+- A named account's pre-launch command and environment apply to the implementer too. impl runs the pre-launch command before the pick's check in a real run. `impl check` and `--dry-run` only report it. If it fails, the pick is not ready and the next pick runs.
+  - impl does not pass account environment keys that it manages, such as `HOME`, `PATH`, `GIT_*` and API keys. `impl check` lists the keys it drops.
 - Quality comes first; cost is secondary. Pick a model capable of doing the stage correctly and completely.
   - Use the strongest reasoning for architecture, ambiguous investigations, root-cause analysis, important APIs/data models, and reviews.
   - The reviewer's capability must be at least the implementer's. If that cannot be guaranteed, do not delegate implementation.
@@ -168,6 +171,7 @@ impl logs <stage-id> [--round N] [--follow] [--raw] [--repo DIR]
 impl stages [--repo DIR | --all] [--json]
 impl prune --older-than <N>d [--repo DIR | --all] [--dry-run] [--refs]
 impl check [--repo DIR]
+impl usage [BACKEND | BACKEND@ACCOUNT]
 impl usage [BACKEND] [--repo DIR | --all] [--since YYYY-MM-DD] [--json]
 impl plan set [--] "<title>" ["<title>" ...]
 impl plan done [--] <n> [<n> ...]

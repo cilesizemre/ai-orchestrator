@@ -4,6 +4,7 @@
 . "$IMPL_HOME/lib/project-rules.sh"
 # shellcheck source=/dev/null
 . "$IMPL_HOME/lib/catalog.sh"
+. "$IMPL_HOME/lib/subscription-routes.sh"
 
 AGY_USER="${USER:-$(id -un)}"
 AGY_BIN=""
@@ -64,7 +65,18 @@ agy_child_env() {
     SHELL="${SHELL:-/bin/bash}" LANG="${LANG:-en_US.UTF-8}" TERM=dumb
     TMPDIR="${TMPDIR:-/tmp}"
     "${GIT_TRUSTED_ENV[@]}"
+    "$@"
   )
+  subscription_account_command agy
+  AGY_ENV+=( ${SUBSCRIPTION_ACCOUNT_COMMAND[@]+"${SUBSCRIPTION_ACCOUNT_COMMAND[@]}"} )
+}
+
+agy_account_env_bytes() {
+  if [ -z "${SUBSCRIPTION_SETTINGS:-}" ]; then
+    echo 0
+    return 0
+  fi
+  jq -r '[.env | to_entries[] | "\(.key)=\(.value)" | utf8bytelength + 1] | add // 0' <<< "$SUBSCRIPTION_SETTINGS"
 }
 
 agy_usage_probe() {
@@ -73,7 +85,7 @@ agy_usage_probe() {
   AGY_USAGE_DONE=1 AGY_USAGE="" AGY_USAGE_ERR=""
   err=$(mktemp "${TMPDIR:-/tmp}/impl-agy-usage.XXXXXX") || return 0
   agy_child_env
-  AGY_USAGE=$(cd "$HOME" && "${AGY_ENV[@]}" "$AGY_BIN" -p /usage --output-format json --print-timeout 60s </dev/null 2>"$err") || true
+  AGY_USAGE=$(cd "$HOME" && "${AGY_ENV[@]}" "$AGY_BIN" -p /usage --output-format json --print-timeout 60s </dev/null 2>"$err" 3< <(subscription_settings_stream)) || true
   AGY_USAGE_ERR=$(cat "$err" 2>/dev/null) || AGY_USAGE_ERR=""
   rm -f "$err"
 }
@@ -167,7 +179,7 @@ agy_scale_name() {
 agy_list_models() {
   local out line
   agy_child_env
-  out=$(cd "$HOME" && "${AGY_ENV[@]}" "$AGY_BIN" models </dev/null 2>/dev/null) || return 1
+  out=$(cd "$HOME" && "${AGY_ENV[@]}" "$AGY_BIN" models </dev/null 2>/dev/null 3< <(subscription_settings_stream)) || return 1
   while IFS= read -r line; do
     case $line in *$'\t'*) printf '%s\n' "${line%%$'\t'*}" ;; esac
   done <<< "$out"
@@ -366,9 +378,8 @@ adapter_run() {
   AGY_ARGS=( -p "$text" --model "$A_MODEL" --mode "$AGY_MODE" --settings "$rdir/agy-settings.json"
     --disable-slash-commands --output-format stream-json --print-timeout "$(((timeout + 59) / 60))m" )
   if [ -n "$session" ]; then AGY_ARGS+=( --conversation "$session" ); fi
-  agy_child_env
-  AGY_ENV+=( AI_IMPL_CHILD=1 AI_IMPL_SETTINGS="$rdir/impl-settings.json" AI_IMPL_PROTECTED="$IMPL_HOME/config/protected-paths" )
-  size=$(agy_argv_bytes "${AGY_ENV[@]}" "$AGY_BIN" "${AGY_ARGS[@]}")
+  agy_child_env AI_IMPL_CHILD=1 AI_IMPL_SETTINGS="$rdir/impl-settings.json" AI_IMPL_PROTECTED="$IMPL_HOME/config/protected-paths"
+  size=$(($(agy_argv_bytes "${AGY_ENV[@]}" "$AGY_BIN" "${AGY_ARGS[@]}") + $(agy_account_env_bytes)))
   if [ "$size" -gt "$AGY_ARGV_LIMIT" ]; then
     agy_run_error "$rdir" "the agy prompt is too large: argv and env are $size bytes, over the limit of $AGY_ARGV_LIMIT bytes (900 KiB). agy takes the prompt in argv. Shorten the prompt or the project rules."
     cp "$rdir/stderr.log" "$rdir/run-error"
@@ -378,7 +389,7 @@ adapter_run() {
   (
     cd "$REPO" || exit 97
     umask "$USER_UMASK"
-    exec "${AGY_ENV[@]}" "$AGY_BIN" "${AGY_ARGS[@]}"
+    exec "${AGY_ENV[@]}" "$AGY_BIN" "${AGY_ARGS[@]}" 3< <(subscription_settings_stream)
   ) < /dev/null > "$rdir/child.out" 2> "$rdir/stderr.log" || rc=$?
   CHILD_RC=$rc
   return 0

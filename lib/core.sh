@@ -38,6 +38,8 @@ unset SUBSCRIPTION_SETTINGS
 SUBSCRIPTION_SETTINGS=""
 SUBSCRIPTION_CONTEXT_KEY=""
 SUBSCRIPTION_BIND_PROBLEM=""
+SUBSCRIPTION_DIRECTORY=""
+SUBSCRIPTION_DIRECTORY_KEY=""
 BACKEND=""
 MODEL=""
 EFFORT=""
@@ -85,6 +87,7 @@ FALLBACK_LINES=""
 DISPOSITION=""
 ADAPTER_OUT=""
 PRECHECK_NOTES=""
+PICK_ACCOUNT_NOTES=""
 KEPT_STATE=""
 LAST_ROUND=0
 IMPL_DRY_RUN=0
@@ -114,6 +117,7 @@ Usage:
   impl prune --older-than <N>d [--repo DIR | --all] [--dry-run] [--refs]
   impl check [--repo DIR]
   impl capabilities --json
+  impl usage [BACKEND | BACKEND@ACCOUNT]
   impl usage [BACKEND] [--repo DIR [--include-worktrees] | --all] [--since YYYY-MM-DD] [--json]
   impl plan set [--] <title> [<title> ...] | done [--] <id> [<id> ...] | show
   impl mode-text [--hook]
@@ -125,6 +129,8 @@ Only in repos under a root listed in ~/.config/deepseek-impl/roots.
 When AI_IMPL_ROUTES_JSON is set, select configured routes in chain order.
 Use BACKEND@ACCOUNT for a named subscription or BACKEND when it selects one route.
 The route caps and +fixed settings also come from AI_IMPL_ROUTES_JSON.
+A named account's pre-launch command runs before its check in a real run, not in check or --dry-run.
+A failed pre-launch command makes the pick not ready (exit 2), so the next pick runs.
 Otherwise each pick's BACKEND must be in AI_IMPL_CHAIN (comma list).
 AI_IMPL_LIMITS (optional BACKEND:EFFORT comma list) caps each backend's effort.
   EFFORT: low | medium | high | xhigh | max (each backend maps it to its nearest variant).
@@ -166,6 +172,8 @@ prune removes stages not updated in the last N days.
   It removes a stage whose repo no longer exists, even with a kept workspace, and says so.
   --dry-run only lists them. --refs also deletes leftover refs/ai-impl/* refs.
 usage shows each backend's live quota.
+  With AI_IMPL_ROUTES_JSON it shows each route's account, labelled with the route.
+  It does not run pre-launch commands. Spend totals stay per backend, not per account.
   With --repo, --all, --since or --json it first adds up the spend of past rounds.
   --since takes a local date. The default is 7 days ago.
   Each money total keeps its billing basis. Totals of different bases are never added.
@@ -244,9 +252,13 @@ parse_pick_syntax() {
 }
 
 parse_pick() {
-  local route
   parse_pick_syntax "$1"
   [ -n "$IMPLEMENTER_ROUTES" ] || return 0
+  select_route_target
+}
+
+select_route_target() {
+  local route
   route=$(select_implementer_route "$BACKEND" "$ROUTE_SUBSCRIPTION_ID") || die 2 "cannot resolve implementer route"
   case $route in
     missing) die 8 "route $PICK_TARGET is not in this session's chain" ;;
@@ -347,6 +359,7 @@ bind_pick_account() {
     printf '%s: adapter does not support named subscriptions\n' "$PICK_TARGET"
     return 2
   fi
+  SUBSCRIPTION_DIRECTORY="" SUBSCRIPTION_DIRECTORY_KEY=""
   adapter_bind_subscription "$SUBSCRIPTION_ID" >/dev/null 2>&1 || rc=$?
   if [ "$rc" = 0 ]; then
     if [ -z "$SUBSCRIPTION_CONTEXT_KEY" ] || valid_subscription_context "$SUBSCRIPTION_CONTEXT_KEY"; then return 0; fi
@@ -366,21 +379,25 @@ bind_pick_account() {
       if [ "$BACKEND" = agy ]; then problem="Antigravity uses its current local login. Select the agy subscription."
       else problem="this account configuration is unsupported by the adapter"; fi ;;
     invalid_profile) problem="the configured subscription profile is invalid" ;;
-    unsupported_prelaunch) problem="pre-launch commands are unsupported for this implementer" ;;
     *) if [ "$rc" = 4 ]; then problem="subscription credentials missing"; else problem="cannot bind subscription"; fi ;;
   esac
   printf '%s: %s\n' "$PICK_TARGET" "$problem"
   return "$(ready_code "$rc")"
 }
 
+bind_route_adapter() {
+  if ! has_adapter "$BACKEND"; then
+    printf '%s: no adapter\n' "$PICK_TARGET"
+    return 2
+  fi
+  load_adapter "$BACKEND"
+  if [ -n "$SUBSCRIPTION_ID" ]; then bind_pick_account; fi
+}
+
 check_pick_adapter() {
   if [ -n "$SUBSCRIPTION_ID" ]; then
-    if ! has_adapter "$BACKEND"; then
-      printf '%s: no adapter\n' "$PICK_TARGET"
-      return 2
-    fi
-    load_adapter "$BACKEND"
-    bind_pick_account || return "$?"
+    bind_route_adapter || return "$?"
+    subscription_account_prepare "$BACKEND" "${1:-check}" || return 2
   fi
   adapter_check
 }
@@ -488,9 +505,9 @@ skip_unverified_effort() {
 }
 
 prepare_pick() {
-  local rc=0 limit_rank=""
+  local rc=0 limit_rank="" step=run
   PICK_READY=0
-  PRECHECK_NOTES=""
+  PRECHECK_NOTES="" PICK_ACCOUNT_NOTES=""
   PICK_PRECHECK_RC="" PICK_PRECHECK_OUT=""
   if [ -n "$SUBSCRIPTION_ID" ]; then
     pick_account_snapshot || die 2 "cannot read subscription for $PICK_TARGET"
@@ -504,7 +521,8 @@ prepare_pick() {
   LIMIT_UNCHECKED=0
   LIMIT_ALLOWS_FIXED=0
   if limit_allows_fixed "$PICK_TARGET"; then LIMIT_ALLOWS_FIXED=1; fi
-  capture_adapter check_pick_adapter || rc=$?
+  if [ "$IMPL_DRY_RUN" = 1 ]; then step=check; fi
+  capture_adapter check_pick_adapter "$step" || rc=$?
   PICK_CHECK_RC=$rc PICK_CHECK_OUT=$ADAPTER_OUT
   if [ "$rc" != 0 ]; then
     printf '%s\n' "$ADAPTER_OUT" | redact_text >&2
@@ -512,6 +530,7 @@ prepare_pick() {
     skip_pick "not ready" "$rc" "$(not_ready_reason "$rc")"
     return 0
   fi
+  PICK_ACCOUNT_NOTES=$(grep '^account env: ' <<< "$ADAPTER_OUT" || true)
   if [ -n "$EFFORT_LIMIT" ]; then
     limit_rank=$(effort_rank "$EFFORT_LIMIT")
     if [ "$(effort_rank "$EFFORT")" -gt "$limit_rank" ]; then
@@ -866,7 +885,7 @@ add_precheck_notes() {
   local line
   while IFS= read -r line; do
     if [ -n "$line" ]; then add_note "WARNING: $line"; fi
-  done <<< "$PRECHECK_NOTES"
+  done <<< "$PICK_ACCOUNT_NOTES"$'\n'"$PRECHECK_NOTES"
 }
 
 reset_outcome() {
@@ -3217,18 +3236,21 @@ usage_report_json() {
 }
 
 usage_live_json() {
-  local backend text observed
-  while IFS= read -r backend; do
-    [ -n "$backend" ] || continue
+  local mode=$1 target text observed
+  while IFS= read -r target; do
+    [ -n "$target" ] || continue
     observed=$(summary_now)
-    if has_adapter "$backend"; then
-      text=$( ( load_adapter "$backend"; backend_usage "$backend" ) < /dev/null ) || true
+    if [ "$mode" = route ]; then
+      text=$(usage_route_text "$target" < /dev/null) || true
+    elif has_adapter "$target"; then
+      text=$( ( load_adapter "$target"; backend_usage "$target" ) < /dev/null ) || true
     else
-      text="$backend: no adapter"
+      text="$target: no adapter"
     fi
     # shellcheck disable=SC2016
-    jq -n -c --arg backend "$backend" --arg text "$text" --arg observed "$observed" \
-      '{backend: $backend, text: $text, observed_at: $observed}'
+    jq -n -c --arg backend "${target%%@*}" --arg route "$target" --arg mode "$mode" --arg text "$text" \
+      --arg observed "$observed" \
+      '{backend: $backend} + (if $mode == "route" then {route: $route} else {} end) + {text: $text, observed_at: $observed}'
   done
 }
 
@@ -3256,12 +3278,12 @@ usage_report_text() {
     "",
     "live quota:",
     (if (.live | length) == 0 then "  none"
-     else .live[] | "\(.backend) (observed_at \(.observed_at))", (.text | split("\n")[] | select(length > 0) | "  \(.)") end)'
+     else .live[] | "\(.route // .backend) (observed_at \(.observed_at))", (.text | split("\n")[] | select(length > 0) | "  \(.)") end)'
 }
 
 cmd_usage_report() {
   local backend="" repo_arg="" all=0 json=0 since="" since_set=0 since_epoch since_utc scope="" report live
-  local include_worktrees=0 common_dir="" listed=0 field checkout="" canonical worktrees=()
+  local include_worktrees=0 common_dir="" listed=0 field checkout="" canonical worktrees=() targets=""
   while [ $# -gt 0 ]; do
     case $1 in
       --repo) [ $# -ge 2 ] || die 2 "--repo needs a value"; repo_arg=$2; shift 2 ;;
@@ -3282,6 +3304,10 @@ cmd_usage_report() {
   since_utc=$(epoch_time "$since_epoch")
   [ -n "$since_utc" ] || die 2 "bad date: $since (use YYYY-MM-DD)"
   need_jq
+  if [ -n "${AI_IMPL_ROUTES_JSON+x}" ]; then
+    load_implementer_routes || exit 2
+    targets=$(usage_route_targets "$backend") || exit "$?"
+  fi
   if [ "$all" = 0 ]; then
     resolve_repo "${repo_arg:-$PWD}"
     scope=$REPO
@@ -3311,10 +3337,12 @@ cmd_usage_report() {
   report=$(usage_rounds "$scope" "$common_dir" ${worktrees[@]+"${worktrees[@]}"} |
     usage_report_json "$scope" "$since" "$since_utc" "$backend") ||
     die 2 "cannot build the usage report"
-  if [ -n "$backend" ]; then
-    live=$(printf '%s\n' "$backend" | usage_live_json | jq -s -c .)
+  if [ -n "$targets" ]; then
+    live=$(printf '%s\n' "$targets" | usage_live_json route | jq -s -c .)
+  elif [ -n "$backend" ]; then
+    live=$(printf '%s\n' "$backend" | usage_live_json backend | jq -s -c .)
   else
-    live=$(jq -r '.backends[].backend' <<< "$report" | usage_live_json | jq -s -c .)
+    live=$(jq -r '.backends[].backend' <<< "$report" | usage_live_json backend | jq -s -c .)
   fi
   report=$(jq -c --argjson live "$live" '. + {live: $live}' <<< "$report")
   if [ "$json" = 1 ]; then
@@ -3325,11 +3353,62 @@ cmd_usage_report() {
   exit 0
 }
 
+usage_route_select() {
+  PICK_TARGET=$1 PICK_ROUTE_INDEX="" SUBSCRIPTION_ID="" SUBSCRIPTION_NAME=""
+  SUBSCRIPTION_SETTINGS="" SUBSCRIPTION_CONTEXT_KEY="" SUBSCRIPTION_BIND_PROBLEM=""
+  subscription_route_parse "$1" || die 2 "bad usage target: $1 (use BACKEND or BACKEND@ACCOUNT)"
+  BACKEND=$ROUTE_BACKEND
+  select_route_target
+}
+
+usage_route_targets() {
+  case $1 in
+    '') route_targets "" "$IMPLEMENTER_ROUTES" ;;
+    *@*) usage_route_select "$1"; printf '%s\n' "$PICK_TARGET" ;;
+    *) route_targets "" "$IMPLEMENTER_ROUTES" | awk -v backend="$1" '$0 == backend || index($0, backend "@") == 1' ;;
+  esac
+}
+
+usage_route_block() {
+  if [ -n "$SUBSCRIPTION_ID" ]; then pick_account_snapshot || return 2; fi
+  bind_route_adapter || return "$?"
+  backend_usage "$BACKEND"
+}
+
+usage_route_text() (
+  local rc=0 line
+  usage_route_select "$1"
+  capture_adapter usage_route_block || rc=$?
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    case $line in
+      "$PICK_TARGET: "*) line=${line#"$PICK_TARGET: "} ;;
+      "$BACKEND: "*) line=${line#"$BACKEND: "} ;;
+    esac
+    printf '%s: %s\n' "$PICK_TARGET" "$line"
+  done <<< "$ADAPTER_OUT"
+  exit "$rc"
+)
+
+usage_routes() {
+  local target code=0
+  while IFS= read -r target; do
+    usage_route_text "$target" < /dev/null || code=2
+  done <<< "$1"
+  exit "$code"
+}
+
 cmd_usage() {
-  local backends backend code=0 rc
+  local backends backend code=0 rc targets
   if usage_report_wanted "$@"; then cmd_usage_report "$@"; fi
   case ${1:-} in -h|--help) usage; exit 0 ;; -*) die 2 "unknown option: $1" ;; esac
   [ $# -le 1 ] || { usage >&2; exit 2; }
+  if [ -n "${AI_IMPL_ROUTES_JSON+x}" ]; then
+    load_implementer_routes || exit 2
+    targets=$(usage_route_targets "${1:-}") || exit "$?"
+    [ -n "$targets" ] || [ $# = 1 ] || die 2 "no backend given and AI_IMPL_ROUTES_JSON has no routes"
+    if [ -n "$targets" ]; then usage_routes "$targets"; fi
+  fi
   if [ $# = 1 ]; then
     backends=$1
   else

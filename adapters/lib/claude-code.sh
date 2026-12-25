@@ -128,6 +128,7 @@ cc_bind_account() {
     return "$rc"
   fi
   CC_ACCOUNT_CONFIG=$(jq -er '.configDir' <<< "$bound") || return 2
+  SUBSCRIPTION_DIRECTORY=$CC_ACCOUNT_CONFIG SUBSCRIPTION_DIRECTORY_KEY=CLAUDE_CONFIG_DIR
   SUBSCRIPTION_CONTEXT_KEY=$(jq -er '.contextKey' <<< "$bound")
 }
 

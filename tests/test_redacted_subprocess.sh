@@ -201,3 +201,20 @@ with open('private-values', 'rb') as config:
         process.wait()
 PY
 }
+
+test_redacted_subprocess_returns_when_the_provider_exits_before_its_background_child() {
+  redacted_subprocess_fixture
+  local status=0 started=$SECONDS
+  python3 -I -B "$TEST_TMP/forward.py" "$REPO" stream "$(cat <<PY
+import os
+import subprocess
+holder = subprocess.Popen(['sleep', '30'])
+open('$TEST_TMP/holder', 'w').write(str(holder.pid))
+os.write(1, b'done ' + os.environ['SELECTED_TOKEN'].encode() + b'\n')
+PY
+)" 3<<<'["fixture-private"]' >"$TEST_TMP/stdout" 2>"$TEST_TMP/stderr" || status=$?
+  kill "$(cat "$TEST_TMP/holder")" 2>/dev/null || true
+  assert_eq 0 "$status" "provider status: $(cat "$TEST_TMP/stderr")"
+  assert_eq "done ***" "$(cat "$TEST_TMP/stdout")" "provider output"
+  [ $((SECONDS - started)) -lt 10 ] || fail "run_redacted waited for a background process that kept the output open"
+}

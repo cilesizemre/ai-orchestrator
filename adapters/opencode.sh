@@ -6,6 +6,7 @@
 . "$IMPL_HOME/lib/catalog.sh"
 # shellcheck source=/dev/null
 . "$IMPL_HOME/adapters/lib/subscription-directory.sh"
+. "$IMPL_HOME/lib/subscription-routes.sh"
 
 OC_PROVIDER=opencode-go
 OC_SMALL_MODEL=minimax-m3
@@ -97,6 +98,8 @@ oc_child_env() {
     OPENCODE_DISABLE_PROJECT_CONFIG=1
   )
   if [ -n "$OC_ACCOUNT_DATA" ]; then OC_ENV+=( XDG_DATA_HOME="$OC_ACCOUNT_DATA" ); fi
+  subscription_account_command opencode
+  OC_ENV+=( ${SUBSCRIPTION_ACCOUNT_COMMAND[@]+"${SUBSCRIPTION_ACCOUNT_COMMAND[@]}"} )
 }
 
 oc_json_array() { jq -n -c '$ARGS.positional' --args "$@"; }
@@ -142,7 +145,7 @@ oc_resolve_error() {
   return 2
 }
 
-oc_cli() ( cd "$REPO" && "${OC_ENV[@]}" "$OC_BIN" "$@" )
+oc_cli() ( cd "$REPO" && "${OC_ENV[@]}" "$OC_BIN" "$@" 3< <(subscription_settings_stream) )
 
 oc_with_temp_config() (
   local cfg rc=0
@@ -258,7 +261,7 @@ adapter_run() {
   (
     cd "$REPO" || exit 97
     umask "$USER_UMASK"
-    exec "${OC_ENV[@]}" "$OC_BIN" "${args[@]}"
+    exec "${OC_ENV[@]}" "$OC_BIN" "${args[@]}" 3< <(subscription_settings_stream)
   ) < "$rdir/prompt.md" > "$rdir/child.out" 2> "$rdir/stderr.log" || rc=$?
   CHILD_RC=$rc
 }
@@ -277,7 +280,7 @@ oc_confirm_models() {
     return 0
   fi
   oc_child_env "$rdir/oc-config"
-  if ! (cd "$REPO" && exec "${OC_ENV[@]}" "$OC_BIN" session export "$O_SESSION" --standalone) \
+  if ! (cd "$REPO" && exec "${OC_ENV[@]}" "$OC_BIN" session export "$O_SESSION" --standalone 3< <(subscription_settings_stream)) \
          > "$exp_file" 2>> "$rdir/stderr.log" ||
      ! jq -e '.messages | type == "array"' "$exp_file" >/dev/null 2>&1; then
     add_note "WARNING: cannot confirm models (session export failed for $O_SESSION)"

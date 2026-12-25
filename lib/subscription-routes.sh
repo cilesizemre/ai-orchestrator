@@ -39,3 +39,20 @@ subscription_route_account() { subscription_routes_helper account "$1" "$2"; }
 
 # Private input to the adapter launcher. Capture it without xtrace, argv or logs.
 subscription_route_account_settings() { subscription_routes_helper account-settings "$1" "$2"; }
+
+subscription_account_command() {
+  SUBSCRIPTION_ACCOUNT_COMMAND=()
+  if [ -n "${SUBSCRIPTION_SETTINGS:-}" ]; then
+    SUBSCRIPTION_ACCOUNT_COMMAND=( python3 -I -B "${IMPL_HOME:-${AI_HOME:-}}/adapters/lib/subscription_account.py" run "$1" )
+  fi
+}
+
+subscription_settings_stream() {
+  { set +x; } 2>/dev/null
+  printf '%s\n' "${SUBSCRIPTION_SETTINGS:-}"
+}
+
+subscription_account_prepare() {
+  SUBSCRIPTION_ACCOUNT_DIRECTORY=${SUBSCRIPTION_DIRECTORY:-} python3 -I -B "${IMPL_HOME:-${AI_HOME:-}}/adapters/lib/subscription_account.py" \
+    prepare "$1" "$2" ${SUBSCRIPTION_DIRECTORY_KEY:+"$SUBSCRIPTION_DIRECTORY_KEY"} 3< <(subscription_settings_stream)
+}

@@ -2,6 +2,7 @@
 
 . "$IMPL_HOME/lib/project-rules.sh"
 . "$IMPL_HOME/lib/catalog.sh"
+. "$IMPL_HOME/lib/subscription-routes.sh"
 # shellcheck source=/dev/null
 . "$IMPL_HOME/adapters/lib/subscription-directory.sh"
 
@@ -24,7 +25,9 @@ cx_find() {
 cx_helper() (
   if [ -n "$CX_ACCOUNT_HOME" ]; then export CODEX_HOME="$CX_ACCOUNT_HOME"; fi
   git_trusted_env
-  exec env "${GIT_TRUSTED_ENV[@]}" python3 "$CX_HELPER" "$1" --codex "$CX_BIN" --repo "${REPO:-$PWD}" "${@:2}"
+  subscription_account_command codex
+  exec env -u AI_IMPL_ACCOUNT_ENV "${GIT_TRUSTED_ENV[@]}" ${SUBSCRIPTION_ACCOUNT_COMMAND[@]+"${SUBSCRIPTION_ACCOUNT_COMMAND[@]}"} \
+    python3 "$CX_HELPER" "$1" --codex "$CX_BIN" --repo "${REPO:-$PWD}" "${@:2}" 3< <(subscription_settings_stream)
 )
 
 cx_readiness_error() {

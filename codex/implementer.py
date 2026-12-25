@@ -103,6 +103,13 @@ def clean_env():
     return result
 
 
+def server_env():
+    names = filter(None, os.environ.get('AI_IMPL_ACCOUNT_ENV', '').split(','))
+    env = {key: os.environ[key] for key in names if key in os.environ}
+    env.update(clean_env())
+    return env
+
+
 def toml(value):
     if isinstance(value, dict):
         return '{' + ','.join(json.dumps(k) + '=' + toml(v) for k, v in value.items()) + '}'
@@ -357,7 +364,7 @@ class Server:
         config['shell_environment_policy.set'] = trusted_git_env()
         config.update(overrides or {})
         self.proc = subprocess.Popen([codex, 'app-server'] + config_args(config), cwd=cwd,
-                                     env=clean_env(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     env=server_env(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=sys.stderr, start_new_session=True)
         self.reader_thread = threading.Thread(target=self.reader, args=(self.proc.stdout, self.events), daemon=True)
         self.reader_thread.start()

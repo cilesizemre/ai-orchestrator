@@ -35,5 +35,6 @@ print(hashlib.sha256(os.fsencode(path)).hexdigest())
     return 2
   fi
   SUBSCRIPTION_DIRECTORY=${resolved%$'\n'*}
+  SUBSCRIPTION_DIRECTORY_KEY=$key
   SUBSCRIPTION_CONTEXT_KEY=${resolved##*$'\n'}
 }

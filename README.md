@@ -55,7 +55,7 @@ Open **ai-orchestrator** in `~/Applications`. In **New Session**, select a dispo
 | OpenCode Go | Implementer | The `opencode` CLI and a native Go login. |
 | DeepSeek | Implementer | A DeepSeek API key in macOS Keychain and the Claude Code CLI as a transport to DeepSeek's API. |
 
-Select accounts in **Settings → Subscriptions**. For DeepSeek, use a dedicated config directory. The default CLI route expects `~/.claude-deepseek/settings.json` (`{}` is valid) and the `deepseek-api-key` Keychain service. Version 0.1 omits Claude as a standalone provider.
+Select accounts in **Settings → Subscriptions**. An account's pre-launch command and environment apply in both roles. impl runs the pre-launch command before each implementer attempt and drops environment keys it manages, such as `PATH` and API keys. For DeepSeek, use a dedicated config directory. The default CLI route expects `~/.claude-deepseek/settings.json` (`{}` is valid) and the `deepseek-api-key` Keychain service. Version 0.1 omits Claude as a standalone provider.
 
 ![Demo session showing the Codex coordinator, the fallback from Antigravity to OpenCode Go, and the applied and discarded files](docs/media/showcase.png)
 

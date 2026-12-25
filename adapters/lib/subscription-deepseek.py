@@ -10,16 +10,10 @@ import sys
 # The shell runs this helper with -I. Import only from this trusted directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from redacted_subprocess import run_redacted
+from subscription_account import SubscriptionRouteError, account_env, account_secrets, snapshot_account
 
 
 CODE_MODE = 'CLAUDE_CODE_EXPERIMENTAL_CODE_MODE'
-MANAGED_PREFIXES = (
-    'AI_', 'ANTHROPIC_', 'CLAUDE_', 'GIT_', 'DYLD_', 'LD_', 'NODE_', 'NPM_CONFIG_', 'PYTHON',
-)
-MANAGED_KEYS = {
-    'BASH_ENV', 'ENV', 'BASHOPTS', 'SHELLOPTS', 'CDPATH', 'ZDOTDIR', 'IFS', 'DISABLE_AUTOUPDATER',
-    'DISABLE_BYPASS_PERMISSIONS_MODE', 'API_TIMEOUT_MS',
-}
 
 
 class AccountError(Exception):
@@ -60,10 +54,7 @@ def account_context(subscription_id, settings):
 
 def child_env(settings, config_dir):
     env = dict(os.environ)
-    overrides = {}
-    for key, value in settings['env'].items():
-        if key not in env and key not in MANAGED_KEYS and not key.startswith(MANAGED_PREFIXES):
-            overrides[key] = value
+    overrides, _ = account_env(snapshot_account(settings, 'deepseek'))
     env.update(overrides)
     env['CLAUDE_CONFIG_DIR'] = config_dir
     env[CODE_MODE] = '1' if settings['env'].get(CODE_MODE) == '1' else '0'
@@ -80,16 +71,6 @@ def keychain_token(service, env):
     if result.returncode != 0 or not token or any(ch in token for ch in (b'\r', b'\n', b'\x00')):
         raise AccountError('credentials_missing', 4)
     return token.decode()
-
-
-def redacted_settings(overrides, token):
-    private = {token}
-    for key, value in overrides.items():
-        sensitive = any(label in key.upper() for label in ('TOKEN', 'KEY', 'SECRET', 'PASSWORD'))
-        if sensitive or (len(value) >= 4 and value.lower() not in ('true', 'false', 'null')):
-            private.add(value)
-            private.update(line for line in value.splitlines() if len(line) >= 4)
-    return private
 
 
 def main(args):
@@ -110,7 +91,7 @@ def main(args):
     if action == 'check':
         return 0
     if action == 'run':
-        return run_redacted([executable, *command_args], env, redacted_settings(overrides, token), json_stdout=True)
+        return run_redacted([executable, *command_args], env, account_secrets(overrides) | {token}, json_stdout=True)
     raise AccountError('invalid_profile', 2)
 
 
@@ -121,6 +102,6 @@ if __name__ == '__main__':
         output = sys.stdout if sys.argv[1:2] == ['bind'] else sys.stderr
         print(error.problem, file=output)
         sys.exit(error.exit_code)
-    except (KeyError, ValueError, OSError, RuntimeError, subprocess.SubprocessError):
+    except (KeyError, ValueError, OSError, RuntimeError, subprocess.SubprocessError, SubscriptionRouteError):
         print('invalid_profile', file=sys.stderr)
         sys.exit(2)

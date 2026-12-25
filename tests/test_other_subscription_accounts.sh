@@ -44,6 +44,8 @@ if [ -n "${OPENAI_API_KEY+x}${CODEX_API_KEY+x}${MODEL_PROVIDER+x}" ]; then
   exit 2
 fi
 printf '%s\n' "${CODEX_HOME:-unset}" >>"$calls"
+printf '%s\n' "${HTTPS_PROXY:-unset}" >>"$calls-proxy"
+[ -z "${HTTPS_PROXY:-}" ] || echo "proxy $HTTPS_PROXY" >&2
 exec "$fake" "$@"
 BASH
   } >"$CODEX_BIN"
@@ -253,4 +255,123 @@ test_other_subscription_accounts_agy_binding_invalidates_cached_usage() {
   adapter_bind_subscription agy
   adapter_check
   assert_eq $'call\ncall' "$(cat "$FAKE_OUT/usage-calls")" "usage refetched after binding"
+}
+
+account_prelaunch() {
+  local settings="$AI_ORCHESTRATOR_DATA_DIR/settings.json"
+  jq --arg command "$1" '.subscriptions[0].preLaunchCommand = $command' "$settings" >"$TEST_TMP/changed.json"
+  cat "$TEST_TMP/changed.json" >"$settings"
+}
+
+account_no_secret() {
+  if grep -RF -e 'fixture-private-proxy' -e 'fixture-private-prelaunch' "$@"; then
+    fail "account env value or pre-launch output reached stage or CLI output"
+  fi
+}
+
+account_fallback() {
+  local target=$1 pick=$2 fallback=$3 stage rc=0
+  cp "$REPO/tests/stub-adapter.sh" "$IMPL_ADAPTER_DIR/$fallback.sh"
+  AI_IMPL_ROUTES_JSON=$(
+    IMPL_HOME=$REPO
+    . "$IMPL_HOME/lib/subscription-routes.sh"
+    subscription_routes_build "$target" "$fallback"
+  )
+  export AI_IMPL_ROUTES_JSON
+  account_prelaunch 'echo fixture-private-prelaunch-output; echo fixture-private-prelaunch-error >&2; echo pre >>"$PRELAUNCH_LOG"; exit 3'
+  rm -rf "$STATE"
+  : >"$PRELAUNCH_LOG"
+  impl_run --pick "$pick" --pick "$fallback:m:low" || rc=$?
+  assert_eq 0 "$rc" "fallback after a failed pre-launch: $(cat "$TEST_TMP/out" "$TEST_TMP/err")"
+  assert_eq pre "$(cat "$PRELAUNCH_LOG")" "pre-launch ran before any provider call"
+  grep -F "pre-launch command for $target failed (exit 3)" "$TEST_TMP/err" >/dev/null ||
+    fail "missing pre-launch failure: $(cat "$TEST_TMP/err")"
+  grep -F "fallback: $target not ready (exit 2) -> next" "$TEST_TMP/out" "$TEST_TMP/err" >/dev/null ||
+    fail "missing fallback line: $(cat "$TEST_TMP/out")"
+  stage=$(only_stage)
+  assert_eq "$fallback" "$(cat "$stage/round-1/backend")" "fallback pick ran"
+  account_no_secret "$TEST_TMP/out" "$TEST_TMP/err" "$stage"
+}
+
+test_other_subscription_accounts_codex_runs_prelaunch_and_passes_account_env() {
+  local stage
+  named_native_fixture codex codex-work \
+    '{"CODEX_HOME":"~/private-codex-profile","HTTPS_PROXY":"http://fixture-private-proxy.test","OPENAI_API_KEY":"fixture-private-codex-token"}'
+  named_native_codex_fixture
+  export PRELAUNCH_LOG="$TEST_TMP/codex-calls"
+  account_prelaunch 'printf "pre|%s|%s\n" "$CODEX_HOME" "$HTTPS_PROXY" >>"$PRELAUNCH_LOG"'
+  named_native_check 0
+  grep -Fx 'pre-launch: configured; check and dry runs do not run it' "$TEST_TMP/out" >/dev/null ||
+    fail "check did not report the pre-launch command: $(cat "$TEST_TMP/out")"
+  grep -Fx 'account env: not passed to the implementer: OPENAI_API_KEY' "$TEST_TMP/out" >/dev/null ||
+    fail "check did not report the managed key: $(cat "$TEST_TMP/out")"
+  if grep -F 'pre|' "$TEST_TMP/codex-calls"; then fail "check ran the pre-launch command"; fi
+  : >"$TEST_TMP/codex-calls"
+  : >"$TEST_TMP/codex-calls-proxy"
+  impl_run --pick codex@codex-work:gpt-test:high || fail "named run: $(cat "$TEST_TMP/out" "$TEST_TMP/err")"
+  assert_eq "pre|$HOME/private-codex-profile|http://fixture-private-proxy.test" "$(head -n 1 "$TEST_TMP/codex-calls")" \
+    "pre-launch ran first with the account env"
+  assert_eq "$HOME/private-codex-profile" "$(sed 1d "$TEST_TMP/codex-calls" | sort -u)" "provider CODEX_HOME"
+  assert_eq "http://fixture-private-proxy.test" "$(sort -u "$TEST_TMP/codex-calls-proxy")" "provider account env"
+  grep -Fx 'WARNING: account env: not passed to the implementer: OPENAI_API_KEY' "$TEST_TMP/out" >/dev/null ||
+    fail "run summary did not report the managed key: $(cat "$TEST_TMP/out")"
+  stage=$(only_stage)
+  grep -F 'proxy ***' "$stage/round-1/stderr.log" >/dev/null || fail "provider stderr was not redacted at the source"
+  account_no_secret "$TEST_TMP/out" "$TEST_TMP/err" "$stage"
+  account_fallback codex@codex-work codex@codex-work:gpt-test:high opencode
+}
+
+test_other_subscription_accounts_opencode_runs_prelaunch_and_passes_account_env() {
+  local stage
+  named_native_fixture opencode go-work \
+    '{"XDG_DATA_HOME":"~/private-go-profile","HTTPS_PROXY":"http://fixture-private-proxy.test","OPENCODE_CONFIG_CONTENT":"fixture-private-open-code-config","FIXTURE_MODE":"stop"}'
+  named_native_opencode_fixture
+  export XDG_DATA_HOME="$HOME/unselected-go-profile" PRELAUNCH_LOG="$FAKE_OUT/named-calls"
+  account_prelaunch 'printf "pre|%s|%s\n" "$XDG_DATA_HOME" "$HTTPS_PROXY" >>"$PRELAUNCH_LOG"'
+  printf '%s\n' 'echo "proxy $HTTPS_PROXY" >&2' >"$FAKE_OUT/scenario.sh"
+  impl_run --dry-run --pick opencode@go-work:light:high || fail "dry run: $(cat "$TEST_TMP/out" "$TEST_TMP/err")"
+  grep -F 'pre-launch: configured; check and dry runs do not run it' "$TEST_TMP/out" >/dev/null ||
+    fail "dry run did not report the pre-launch command: $(cat "$TEST_TMP/out")"
+  grep -F 'account env: not passed to the implementer: OPENCODE_CONFIG_CONTENT' "$TEST_TMP/out" >/dev/null ||
+    fail "dry run did not report the managed key: $(cat "$TEST_TMP/out")"
+  if grep -F 'pre|' "$FAKE_OUT/named-calls"; then fail "dry run ran the pre-launch command"; fi
+  : >"$FAKE_OUT/named-calls"
+  impl_run --pick opencode@go-work:light:high || fail "OpenCode run: $(cat "$TEST_TMP/out" "$TEST_TMP/err")"
+  assert_eq "pre|$HOME/private-go-profile|http://fixture-private-proxy.test
+auth|$HOME/private-go-profile|1
+api|$HOME/private-go-profile|1
+run|$HOME/private-go-profile|1
+session|$HOME/private-go-profile|1" "$(cat "$FAKE_OUT/named-calls")" "pre-launch before every provider call"
+  grep -qxF 'HTTPS_PROXY=http://fixture-private-proxy.test' "$FAKE_OUT/env" || fail "account env missing in child env"
+  grep -qxF 'OPENCODE_DISABLE_PROJECT_CONFIG=1' "$FAKE_OUT/env" || fail "project config protection lost"
+  grep -qxF 'FIXTURE_MODE=stop' "$FAKE_OUT/env" || fail "short account env value missing in child env"
+  stage=$(only_stage)
+  assert_eq ok "$(cat "$stage/round-1/outcome")" "a short account value did not corrupt the provider stream"
+  grep -F 'proxy ***' "$stage/round-1/stderr.log" >/dev/null || fail "provider stderr was not redacted at the source"
+  account_no_secret "$TEST_TMP/out" "$TEST_TMP/err" "$stage"
+  account_fallback opencode@go-work opencode@go-work:light:high deepseek
+}
+
+test_other_subscription_accounts_agy_runs_prelaunch_and_passes_account_env() {
+  local stage
+  named_native_fixture agy agy '{"HTTPS_PROXY":"http://fixture-private-proxy.test","GEMINI_CLI_HOME":"~/fixture-private-gemini"}'
+  agy_fake
+  agy_install_guard
+  export PRELAUNCH_LOG="$FAKE_OUT/usage-calls"
+  account_prelaunch 'printf "pre|%s\n" "$HTTPS_PROXY" >>"$PRELAUNCH_LOG"'
+  printf '%s\n' 'echo "proxy $HTTPS_PROXY" >&2' >"$FAKE_OUT/scenario.sh"
+  named_native_check 0
+  assert_eq call "$(cat "$FAKE_OUT/usage-calls")" "check probes usage without the pre-launch command"
+  grep -Fx 'account env: not passed to the implementer: GEMINI_CLI_HOME' "$TEST_TMP/out" >/dev/null ||
+    fail "check did not report the managed key: $(cat "$TEST_TMP/out")"
+  : >"$FAKE_OUT/usage-calls"
+  impl_run --pick agy@agy:flash:low || fail "agy run: $(cat "$TEST_TMP/out" "$TEST_TMP/err")"
+  assert_eq "pre|http://fixture-private-proxy.test" "$(head -n 1 "$FAKE_OUT/usage-calls")" "pre-launch ran first"
+  grep -qxF 'HTTPS_PROXY=http://fixture-private-proxy.test' "$FAKE_OUT/env" || fail "account env missing in child env"
+  grep -qxF 'AI_IMPL_CHILD=1' "$FAKE_OUT/env" || fail "child guard env lost"
+  if grep -F 'GEMINI_CLI_HOME' "$FAKE_OUT/env"; then fail "managed agy key reached the child"; fi
+  stage=$(only_stage)
+  grep -F 'proxy ***' "$stage/round-1/stderr.log" >/dev/null || fail "provider stderr was not redacted at the source"
+  account_no_secret "$TEST_TMP/out" "$TEST_TMP/err" "$stage"
+  account_fallback agy@agy agy@agy:flash:low opencode
 }
