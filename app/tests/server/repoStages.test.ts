@@ -6,8 +6,10 @@ import type { CliRoutesContext } from '../../server/cli/context.js';
 import type { ImplRunner } from '../../server/cli/implRunner.js';
 import { registerStageRoutes } from '../../server/cli/stageRoutes.js';
 import type { PrunePreview } from '../../shared/repoStages.js';
+import { knownRepoIn } from '../fixtures/knownRepos.js';
 
 const REPO = '/work/repo & more';
+const STAGES_REPO = { path: REPO, name: 'repo & more', branch: 'main', dirty: 0, root: '/work' };
 const STAGE = 'st-ready';
 const LOCK = { held: true, stale: false, path: '/git/ai-impl.lock', owner: { pid: 45, command: 'run', stage: STAGE, host: 'host' } };
 const STAGE_STATUS = {
@@ -28,7 +30,7 @@ describe('repo stages CLI routes', () => {
   beforeEach(async () => {
     runImpl.mockReset();
     const context: CliRoutesContext = {
-      runImpl, runAi: vi.fn(), listRepos: async () => [{ path: REPO, name: 'repo & more', branch: 'main', dirty: 0, root: '/work' }],
+      runImpl, runAi: vi.fn(), listRepos: async () => [STAGES_REPO], findRepo: async (repoPath) => knownRepoIn([STAGES_REPO], repoPath),
       readSettings: vi.fn(), firstLaunch: false, getBaseEnv: () => ({}), getPath: async () => '/usr/bin:/bin', getPort: () => port,
     };
     const app = express();

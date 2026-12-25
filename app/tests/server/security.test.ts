@@ -144,6 +144,46 @@ describe('server security', () => {
     });
     expect(opened).toBe(true);
   });
+
+  it('names the auth cookie after the server port and ignores cookies for other names', async () => {
+    const pageRes = await rawGet(server.port, `/?token=${server.token}`);
+    const setCookieHeader = pageRes.headers['set-cookie'];
+    const cookieLine = Array.isArray(setCookieHeader) ? setCookieHeader[0] : setCookieHeader;
+    expect(cookieLine?.startsWith(`ai_orchestrator_token_${server.port}=${server.token};`)).toBe(true);
+
+    for (const name of ['ai_orchestrator_token', `ai_orchestrator_token_${server.port + 1}`]) {
+      const res = await rawGet(server.port, '/api/health', { Cookie: `${name}=${server.token}` });
+      expect(res.status, name).toBe(401);
+    }
+
+    const rejected = await new Promise<number>((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${server.port}/ws`, {
+        headers: { Cookie: `ai_orchestrator_token=${server.token}` },
+      });
+      ws.once('close', (code) => resolve(code));
+      ws.once('error', reject);
+    });
+    expect(rejected).toBe(4401);
+  });
+
+  it('sends a Content-Security-Policy that allows only local scripts, styles, images and the app socket', async () => {
+    const page = await rawGet(server.port, '/', { Authorization: `Bearer ${server.token}` });
+    expect(page.status).toBe(200);
+    const policy = String(page.headers['content-security-policy'] ?? '');
+    const directives = new Map(policy.split(';').map((part) => {
+      const [name, ...values] = part.trim().split(/\s+/);
+      return [name, values.join(' ')] as const;
+    }));
+    expect(directives.get('default-src')).toBe("'self'");
+    expect(directives.get('script-src')).toBe("'self'");
+    expect(directives.get('style-src')).toBe("'self'");
+    expect(directives.get('img-src')).toBe("'self' data: blob:");
+    expect(directives.get('connect-src')).toBe(`'self' ws://127.0.0.1:${server.port} ws://localhost:${server.port}`);
+    expect(directives.get('object-src')).toBe("'none'");
+
+    const unauthorized = await rawGet(server.port, '/api/health');
+    expect(unauthorized.headers['content-security-policy']).toBe(policy);
+  });
 });
 
 describe('ws command parsing', () => {

@@ -7,7 +7,7 @@ import type { ImplRunner } from '../cli/implRunner.js';
 import { parseStageStatus } from './stageReader.js';
 
 const PATCH_LIMIT_BYTES = 1024 * 1024;
-const RESOLUTION_TIMEOUT_MS = 60_000;
+const INSPECTION_TIMEOUT_MS = 120_000;
 
 interface WorkspaceRequest {
   action: WorkspaceAction;
@@ -97,7 +97,7 @@ export function createWorkspaceActions(runImpl: ImplRunner, stateRoot: string) {
         if (workspaceSelection(current)?.needsRecovery) {
           return await finish(409, 'This stage has an unfinished publish. Run its recovery command first.');
         }
-        const statusResult = await runImpl(['status', stage.id, '--repo', stage.checkout, '--json'], { timeoutMs: 5_000 });
+        const statusResult = await runImpl(['status', stage.id, '--repo', stage.checkout, '--json'], { timeoutMs: INSPECTION_TIMEOUT_MS });
         if (statusResult.code !== 0) {
           return await finish(422, statusResult.error ?? 'Could not check the current CLI workspace.', statusResult);
         }
@@ -108,9 +108,8 @@ export function createWorkspaceActions(runImpl: ImplRunner, stateRoot: string) {
         if (!matches(await stage.read(), request)) return await finish(409, updatedMessage);
       }
 
-      // The CLI takes the repo lock and selects the latest round inside that lock.
       const result = await runImpl(['workspace', stage.id, action, '--repo', stage.checkout],
-        { timeoutMs: action === 'show' ? undefined : RESOLUTION_TIMEOUT_MS });
+        action === 'show' ? { timeoutMs: INSPECTION_TIMEOUT_MS } : { runToEnd: true });
       if (result.code === 0) return await finish(200, null, result);
       return await finish(422, result.error ?? `impl could not ${action} this workspace.`, result);
     } finally {

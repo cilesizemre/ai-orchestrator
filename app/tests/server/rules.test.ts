@@ -4,11 +4,23 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   matches,
+  readProtectedNames,
   requiresExactCommandRule,
   ruleFor,
   savableRuleFor,
+  type PermissionRequestInfo,
   type PermissionRule,
 } from '../../server/permissions/rules.js';
+
+const REPO = '/work/my-repo';
+
+function execute(command: string): PermissionRequestInfo {
+  return { repo: REPO, checkoutPath: REPO, toolCall: { kind: 'execute', title: command, rawInput: { command } } };
+}
+
+function edit(filePath: string): PermissionRequestInfo {
+  return { repo: REPO, checkoutPath: REPO, toolCall: { kind: 'edit', rawInput: { file_path: filePath } } };
+}
 
 function makeRule(partial: Omit<PermissionRule, 'id' | 'createdAt'>): PermissionRule {
   return {
@@ -332,5 +344,81 @@ describe('permission rules', () => {
         },
       }),
     ).toBe(true);
+  });
+  it('builds git rules from the subcommand and keeps -C folders outside the checkout', () => {
+    const inside = savableRuleFor(execute(`git -C ${REPO}/sub status --short`));
+    expect(inside).toEqual({ repo: REPO, kind: 'execute', pattern: 'git status' });
+    const rule = makeRule(inside!);
+    expect(matches(rule, execute('git status'))).toBe(true);
+    expect(matches(rule, execute('git -C sub status'))).toBe(true);
+    expect(matches(rule, execute('git -C /etc status'))).toBe(false);
+    expect(matches(rule, execute('git -C ../other status'))).toBe(false);
+    expect(matches(rule, execute('git -C sub log'))).toBe(false);
+    expect(matches(rule, execute('git --git-dir=/tmp/x status'))).toBe(false);
+
+    const outside = savableRuleFor(execute('git -C /etc status'));
+    expect(outside?.pattern).toBe('git -C /etc status');
+    expect(matches(makeRule(outside!), execute('git -C /etc log'))).toBe(false);
+  });
+
+  it('never matches saved git rules that stop before the subcommand', () => {
+    for (const pattern of ['git -C', 'git -C /work/my-repo', 'git', 'git --no-pager']) {
+      const rule = makeRule({ repo: REPO, kind: 'execute', pattern });
+      expect(matches(rule, execute('git -C /work/my-repo push --force'))).toBe(false);
+      expect(matches(rule, execute('git --no-pager log'))).toBe(false);
+    }
+    expect(savableRuleFor(execute('git -C /etc'))).toBeNull();
+    expect(savableRuleFor(execute('git'))).toBeNull();
+  });
+
+  it('saves the full command when an option comes before the first word', () => {
+    expect(ruleFor(execute('npm --prefix app test')).pattern).toBe('npm --prefix app test');
+    expect(ruleFor(execute('ls -la src')).pattern).toBe('ls -la src');
+    expect(matches(makeRule(ruleFor(execute('npm --prefix app test'))), execute('npm --prefix other test'))).toBe(false);
+  });
+
+  it('matches every savable execute rule against the request it came from', () => {
+    for (const command of [
+      'git -C sub status', 'git -C /etc status', 'git --no-pager log -1', 'npm --prefix app test',
+      'npm test -- unit', 'ls', 'find . -name x', 'git -c core.pager=cat log', 'rm -rf build',
+    ]) {
+      const request = execute(command);
+      const rule = savableRuleFor(request);
+      expect(rule, command).not.toBeNull();
+      expect(matches(makeRule(rule!), request), command).toBe(true);
+    }
+  });
+
+  it('uses the file itself for a root-level edit instead of the whole checkout', () => {
+    const rule = savableRuleFor(edit(`${REPO}/README.md`));
+    expect(rule).toEqual({ repo: REPO, kind: 'edit', pattern: 'README.md' });
+    expect(matches(makeRule(rule!), edit(`${REPO}/README.md`))).toBe(true);
+    expect(matches(makeRule(rule!), edit(`${REPO}/package.json`))).toBe(false);
+    expect(matches(makeRule(rule!), edit(`${REPO}/src/README.md`))).toBe(false);
+  });
+
+  it('offers no edit rule for protected folders or dotfiles and never matches them', () => {
+    for (const target of [
+      '.env', '.git/config', 'src/.env', 'src/.claude/settings.json', 'pkg/_agents/a.md', '.github/workflows/ci.yml',
+      'src/.ENV', 'pkg/_AGENTS/a.md', '.AWS/credentials',
+    ]) {
+      expect(savableRuleFor(edit(`${REPO}/${target}`)), target).toBeNull();
+      for (const pattern of ['**', 'src/**', 'pkg/**', target]) {
+        expect(matches(makeRule({ repo: REPO, kind: 'edit', pattern }), edit(`${REPO}/${target}`)), `${pattern} ${target}`).toBe(false);
+      }
+    }
+    expect(matches(makeRule({ repo: REPO, kind: 'edit', pattern: '**' }), edit(`${REPO}/src/a.ts`))).toBe(true);
+  });
+
+  it('uses the protected names it is given and reads them from the CLI config', async () => {
+    const options = { protectedNames: ['secrets'] };
+    expect(savableRuleFor(edit(`${REPO}/secrets/key.txt`), options)).toBeNull();
+    expect(matches(makeRule({ repo: REPO, kind: 'edit', pattern: '**' }), edit(`${REPO}/app/Secrets/key.txt`), options)).toBe(false);
+    expect(matches(makeRule({ repo: REPO, kind: 'edit', pattern: '**' }), edit(`${REPO}/_agents/a.md`), options)).toBe(true);
+
+    const aiHome = path.resolve(import.meta.dirname, '../../..');
+    const listed = (await fs.readFile(path.join(aiHome, 'config', 'protected-paths'), 'utf8')).split('\n').map((line) => line.trim()).filter(Boolean);
+    expect(await readProtectedNames(aiHome)).toEqual(listed);
+    expect(await readProtectedNames(path.join(os.tmpdir(), 'no-such-ai-home'))).toContain('.git');
   });
 });

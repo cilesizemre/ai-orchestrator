@@ -63,6 +63,18 @@ export function transformMarkdownUrl(url: string, key = 'href'): string {
   }
 }
 
+export function isAppOriginUrl(url: string): boolean {
+  if (typeof window === 'undefined' || !url.trim()) {
+    return false;
+  }
+  try {
+    const target = new URL(url, window.location.href);
+    return target.origin !== 'null' && target.origin === window.location.origin;
+  } catch {
+    return false;
+  }
+}
+
 export function shouldInterceptLinkClick(href: string): boolean {
   return isFileHref(href) || (typeof window !== 'undefined' && Boolean(window.aiOrchestrator?.openLink));
 }

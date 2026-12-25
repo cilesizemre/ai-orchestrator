@@ -6,7 +6,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startServer, type RunningServer } from '../../server/index.js';
-import { discoverRepos, type RepoInfo } from '../../server/repos/discover.js';
+import { discoverRepos, findKnownRepo, type RepoInfo } from '../../server/repos/discover.js';
 import { readRoots } from '../../server/repos/roots.js';
 
 const execFileAsync = promisify(execFile);
@@ -223,6 +223,30 @@ describe('repo discovery and roots', () => {
     ]);
     expect(repos.some((entry) => entry.path === mixed)).toBe(false);
     expect((await discoverRepos([root1])).some((entry) => entry.path === root1)).toBe(false);
+  });
+
+  it('finds one known repo or plain root with the same rules as discovery', async () => {
+    const roots = await readRoots(rootsFile, fakeHome);
+    const repoB = path.join(root1, 'group', 'repo-b');
+    expect(await findKnownRepo(roots, repoB)).toEqual({ path: repoB, isGitRepo: true });
+    for (const unknown of [
+      path.join(root1, 'd1', 'd2', 'd3', 'repo-too-deep'),
+      path.join(root1, 'node_modules', 'pkg-repo'),
+      path.join(root1, '.hidden', 'secret-repo'),
+      `${root1}/group/../group/repo-b`,
+      root1,
+      tempDir,
+    ]) {
+      expect(await findKnownRepo(roots, unknown)).toBeNull();
+    }
+
+    const plainRoot = path.join(tempDir, 'known-plain-root');
+    await fs.mkdir(plainRoot, { recursive: true });
+    expect(await findKnownRepo([plainRoot], plainRoot)).toEqual({ path: plainRoot, isGitRepo: false });
+
+    const link = path.join(tempDir, 'repo-b-link');
+    await fs.symlink(repoB, link, 'dir');
+    expect(await findKnownRepo(roots, link)).toBeNull();
   });
 
   it('serves GET /api/repos over HTTP', async () => {

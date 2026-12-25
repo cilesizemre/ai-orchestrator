@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CliRoutesContext } from '../../server/cli/context.js';
 import { createAiRunner } from '../../server/cli/implRunner.js';
 import { registerPreviewRoutes } from '../../server/cli/previewRoutes.js';
+import { knownRepoIn } from '../fixtures/knownRepos.js';
 import { defaultSettings } from '../../server/settings/settingsStore.js';
 import { cliTeamArgs } from '../../shared/catalog.js';
 import type { RepoInfo, Subscription, Team } from '../../shared/types.js';
@@ -93,7 +94,7 @@ describe('launcher CLI routes', () => {
     const app = express();
     app.use(express.json());
     registerPreviewRoutes(app, {
-      runAi, runImpl, listRepos: async () => [discoveredRepo], firstLaunch: false,
+      runAi, runImpl, listRepos: async () => [discoveredRepo], findRepo: async (repoPath) => knownRepoIn([discoveredRepo], repoPath), firstLaunch: false,
       get canonicalDataDir() { return canonicalDataDir; },
       readSettings,
       getPort: () => {

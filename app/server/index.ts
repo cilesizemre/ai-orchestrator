@@ -29,11 +29,12 @@ import { StageWatcher } from './impl/stageWatcher.js';
 import { createWorkspaceActions, parseWorkspaceRequest } from './impl/workspaceActions.js';
 import { createNotificationTracker, createTestNotification, type NotifyPayload } from './notifications.js';
 import { PermissionBroker } from './permissions/broker.js';
+import { readProtectedNames } from './permissions/rules.js';
 import { QuotaService } from './quota/quota.js';
-import { discoverRepoPaths, discoverRepos } from './repos/discover.js';
+import { discoverRepos, findKnownRepo } from './repos/discover.js';
 import { defaultRootsFile, readRoots } from './repos/roots.js';
 import { registerRepoRoutes } from './repos/routes.js';
-import { checkHost, generateToken, isAllowedOrigin, requireToken } from './security.js';
+import { checkHost, generateToken, isAllowedOrigin, requireToken, setContentSecurityPolicy } from './security.js';
 import { acquireServerLock, type ServerLock } from './serverLock.js';
 import { SessionManager } from './sessions/sessionManager.js';
 import { SessionStore } from './sessions/sessionStore.js';
@@ -310,8 +311,9 @@ async function startLockedServer(opts: StartServerOptions, serverLock: ServerLoc
 
   const app = express();
   app.disable('x-powered-by');
+  app.use(setContentSecurityPolicy(() => boundPort));
   app.use(checkHost(() => boundPort));
-  app.use(requireToken(token));
+  app.use(requireToken(token, () => boundPort));
   app.use(express.json());
 
   const startupBaseEnv = typeof opts.baseEnv === 'function' ? opts.baseEnv() : (opts.baseEnv ?? process.env);
@@ -329,6 +331,7 @@ async function startLockedServer(opts: StartServerOptions, serverLock: ServerLoc
   const rootsFile = path.resolve((opts.rootsFile ?? startupBaseEnv.AI_ORCHESTRATOR_ROOTS_FILE) || defaultRootsFile(rootsHome));
   const loadRoots = () => readRoots(rootsFile, rootsHome);
   const listRepos = async () => discoverRepos(await loadRoots());
+  const findRepo = async (repoPath: string) => findKnownRepo(await loadRoots(), repoPath);
   const stateRoot =
     opts.stateRoot ?? process.env.AI_ORCHESTRATOR_STATE_ROOT ?? path.join(os.homedir(), '.local', 'state', 'ai-impl');
   const projectsRootOverride = opts.claudeProjectsRoot ?? process.env.AI_ORCHESTRATOR_CLAUDE_PROJECTS_ROOT ?? null;
@@ -343,6 +346,7 @@ async function startLockedServer(opts: StartServerOptions, serverLock: ServerLoc
   let sessionManager!: SessionManager;
   const permissionBroker = new PermissionBroker({
     settingsStore,
+    protectedNames: await readProtectedNames(aiHome),
     getSessionContext: (id) => sessionManager.getSessionContext(id),
     logAppEvent: (id, kind, payload) => sessionManager.recordExternalEvent(id, kind, payload),
     onStatusChange: (id, status) => sessionManager.handlePermissionStatus(id, status),
@@ -355,6 +359,7 @@ async function startLockedServer(opts: StartServerOptions, serverLock: ServerLoc
     runAi: createAiRunner(cliRunnerContext),
     canonicalDataDir,
     listRepos,
+    findRepo,
     readSettings: settingsStore.read,
     firstLaunch,
     getBaseEnv: currentBaseEnv,
@@ -762,7 +767,7 @@ async function startLockedServer(opts: StartServerOptions, serverLock: ServerLoc
 
   registerRepoRoutes(app, {
     rootsFile, homeDir: rootsHome, listRepos, loadRoots,
-    isDiscoveredRepo: async (repo) => (await discoverRepoPaths(await loadRoots())).some((entry) => entry.path === repo),
+    isDiscoveredRepo: async (repo) => (await findRepo(repo))?.isGitRepo === true,
     chooseFolder: opts.chooseFolder,
     getPort: () => boundPort,
     getGitEnv: async () => ({ ...currentBaseEnv(), PATH: await (opts.getPath ?? loginPath)() }),

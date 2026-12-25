@@ -478,9 +478,20 @@ function formatMegabytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+async function statAttachmentPath(filePath: string, safeName: string) {
+  try {
+    return await fs.stat(filePath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      throw new Error(`Attachment "${safeName}" was not found at ${filePath}`, { cause: err });
+    }
+    throw err;
+  }
+}
+
 async function openAttachmentSource(input: PromptAttachmentInput, safeName: string): Promise<AttachmentSource> {
   if (typeof input.path === 'string' && input.path.length > 0) {
-    const stat = await fs.stat(input.path);
+    const stat = await statAttachmentPath(input.path, safeName);
     if (!stat.isFile()) {
       throw new Error(`Attachment "${safeName}" is not a regular file`);
     }
@@ -495,6 +506,33 @@ async function openAttachmentSource(input: PromptAttachmentInput, safeName: stri
     return { kind: 'data', bytes: Buffer.from(input.dataBase64, 'base64') };
   }
   throw new Error(`Attachment "${input.name}" has neither path nor data`);
+}
+
+interface CheckedAttachment {
+  input: PromptAttachmentInput;
+  safeName: string;
+  source: AttachmentSource;
+  mimeType: string;
+  image: boolean;
+}
+
+async function openCheckedAttachment(input: PromptAttachmentInput): Promise<CheckedAttachment> {
+  const safeName = sanitizeFilename(input.name);
+  const source = await openAttachmentSource(input, safeName);
+  const mimeType = resolveMimeType(safeName, input.mimeType);
+  const image = isImageInput(safeName, mimeType);
+  if (image && !SUPPORTED_IMAGE_MIMES.has(mimeType)) {
+    throw new Error(
+      `Unsupported image type (${mimeType}) for "${safeName}". Supported types: PNG, JPEG, GIF, WebP.`,
+    );
+  }
+  return { input, safeName, source, mimeType, image };
+}
+
+export async function validateAttachments(attachments: PromptAttachmentInput[]): Promise<void> {
+  for (const input of attachments) {
+    await openCheckedAttachment(input);
+  }
 }
 
 function sourceSize(source: AttachmentSource): number {
@@ -566,19 +604,12 @@ export async function prepareAttachments(opts: PrepareAttachmentsOptions): Promi
   const refs: AttachmentRef[] = [];
 
   for (let i = 0; i < opts.attachments.length; i += 1) {
-    const input = opts.attachments[i]!;
-    const safeName = sanitizeFilename(input.name);
-    const source = await openAttachmentSource(input, safeName);
-    let mimeType = resolveMimeType(safeName, input.mimeType);
+    const checked = await openCheckedAttachment(opts.attachments[i]!);
+    const { input, safeName, source } = checked;
+    let mimeType = checked.mimeType;
 
-    if (isImageInput(safeName, mimeType)) {
+    if (checked.image) {
       let bytes = await readSource(source);
-      if (!SUPPORTED_IMAGE_MIMES.has(mimeType)) {
-        throw new Error(
-          `Unsupported image type (${mimeType}) for "${safeName}". Supported types: PNG, JPEG, GIF, WebP.`,
-        );
-      }
-
       const dims = readImageDimensions(bytes, mimeType);
       const exceedsDim = dims !== null && Math.max(dims.width, dims.height) > MAX_IMAGE_DIMENSION;
       const exceedsSize = bytes.length > MAX_IMAGE_BYTES;

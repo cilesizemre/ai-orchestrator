@@ -1,4 +1,5 @@
 import type { RepoInfo, Settings } from '../../shared/types.js';
+import type { KnownRepo } from '../repos/discover.js';
 import type { ImplRunner } from './implRunner.js';
 
 export interface CliRoutesContext {
@@ -6,6 +7,7 @@ export interface CliRoutesContext {
   runAi: ImplRunner;
   canonicalDataDir?: string;
   listRepos: () => Promise<RepoInfo[]>;
+  findRepo: (repoPath: string) => Promise<KnownRepo | null>;
   readSettings: () => Promise<Settings>;
   firstLaunch: boolean;
   getBaseEnv: () => NodeJS.ProcessEnv;
@@ -13,9 +15,9 @@ export interface CliRoutesContext {
   getPort: () => number;
 }
 
-export async function findCliRepo(context: CliRoutesContext, raw: unknown): Promise<RepoInfo | null> {
+export async function findCliRepo(context: CliRoutesContext, raw: unknown): Promise<KnownRepo | null> {
   if (typeof raw !== 'string' || !raw) return null;
-  return (await context.listRepos()).find((repo) => repo.path === raw) ?? null;
+  return context.findRepo(raw);
 }
 
 export function cliFailure(result: Awaited<ReturnType<ImplRunner>>): { error: string; code: number | string } {

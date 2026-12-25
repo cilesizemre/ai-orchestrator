@@ -10,6 +10,7 @@ import { resolveCodexBinary } from '../../server/acp/codexRuntime.js';
 import type { CliRoutesContext } from '../../server/cli/context.js';
 import type { ImplRunner } from '../../server/cli/implRunner.js';
 import { registerSetupRoutes } from '../../server/cli/setupRoutes.js';
+import { knownRepoIn } from '../fixtures/knownRepos.js';
 import { createSettingsStore } from '../../server/settings/settingsStore.js';
 import { ACTIVE_BACKENDS, defaultNotificationSettings, type RepoInfo, type Settings, type Subscription, type Team } from '../../shared/types.js';
 
@@ -96,6 +97,7 @@ describe('setup check routes', () => {
       runImpl,
       runAi: vi.fn(),
       listRepos: async () => repos,
+      findRepo: async (repoPath) => knownRepoIn(repos, repoPath),
       readSettings: async () => settings,
       firstLaunch: true,
       getBaseEnv: () => baseEnv,

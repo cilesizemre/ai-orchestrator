@@ -2,7 +2,9 @@ import crypto from 'node:crypto';
 import type http from 'node:http';
 import type { RequestHandler } from 'express';
 
-export const COOKIE_NAME = 'ai_orchestrator_token';
+export function authCookieName(port: number): string {
+  return `ai_orchestrator_token_${port}`;
+}
 
 export function generateToken(): string {
   return crypto.randomBytes(32).toString('hex');
@@ -69,14 +71,14 @@ export function isAllowedOrigin(origin: string | undefined, port: number): boole
   return normalized === `http://127.0.0.1:${port}` || normalized === `http://localhost:${port}`;
 }
 
-export function hasRequestToken(headers: http.IncomingHttpHeaders, token: string): boolean {
+export function hasRequestToken(headers: http.IncomingHttpHeaders, token: string, port: number): boolean {
   const authHeader = typeof headers.authorization === 'string' ? headers.authorization : undefined;
   if (tokensMatch(token, extractBearerToken(authHeader))) {
     return true;
   }
   const cookieHeader = typeof headers.cookie === 'string' ? headers.cookie : undefined;
   const cookies = parseCookieHeader(cookieHeader);
-  return tokensMatch(token, cookies[COOKIE_NAME]);
+  return tokensMatch(token, cookies[authCookieName(port)]);
 }
 
 export function checkHost(getPort: () => number): RequestHandler {
@@ -89,20 +91,43 @@ export function checkHost(getPort: () => number): RequestHandler {
   };
 }
 
-export function requireToken(token: string): RequestHandler {
+export function requireToken(token: string, getPort: () => number): RequestHandler {
   return (req, res, next) => {
-    if (hasRequestToken(req.headers, token)) {
+    const port = getPort();
+    if (hasRequestToken(req.headers, token, port)) {
       next();
       return;
     }
     if (req.method === 'GET' && req.path === '/') {
       const queryToken = typeof req.query.token === 'string' ? req.query.token : undefined;
       if (tokensMatch(token, queryToken)) {
-        res.setHeader('Set-Cookie', `${COOKIE_NAME}=${token}; HttpOnly; SameSite=Strict; Path=/`);
+        res.setHeader('Set-Cookie', `${authCookieName(port)}=${token}; HttpOnly; SameSite=Strict; Path=/`);
         next();
         return;
       }
     }
     res.status(401).json({ error: 'unauthorized' });
+  };
+}
+
+export function contentSecurityPolicy(port: number): string {
+  return [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self'",
+    "img-src 'self' data: blob:",
+    "font-src 'self'",
+    `connect-src 'self' ws://127.0.0.1:${port} ws://localhost:${port}`,
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "frame-ancestors 'none'",
+  ].join('; ');
+}
+
+export function setContentSecurityPolicy(getPort: () => number): RequestHandler {
+  return (_req, res, next) => {
+    res.setHeader('Content-Security-Policy', contentSecurityPolicy(getPort()));
+    next();
   };
 }

@@ -16,10 +16,14 @@ interface ImplRunnerContext {
   getBaseEnv?: () => NodeJS.ProcessEnv;
 }
 
-interface ImplRunOptions {
+interface ImplBaseOptions {
   cwd?: string;
   timeoutMs?: number;
   env?: NodeJS.ProcessEnv;
+}
+
+interface ImplRunOptions extends ImplBaseOptions {
+  runToEnd?: boolean;
 }
 
 interface ImplRunResult {
@@ -31,7 +35,7 @@ interface ImplRunResult {
 
 export type ImplRunner = (args: string[], options?: ImplRunOptions) => Promise<ImplRunResult>;
 
-interface ImplStreamOptions extends ImplRunOptions {
+interface ImplStreamOptions extends ImplBaseOptions {
   signal: AbortSignal;
   onOutput: (stream: 'stdout' | 'stderr', text: string) => void;
 }
@@ -88,8 +92,8 @@ function createCliRunner(context: ImplRunnerContext, command: 'ai' | 'impl', def
         cwd: options.cwd,
         env: await resolveEnv(options.env),
         shell: false,
-        timeout: options.timeoutMs ?? defaultTimeoutMs,
-        maxBuffer: MAX_BUFFER_BYTES,
+        timeout: options.runToEnd ? 0 : options.timeoutMs ?? defaultTimeoutMs,
+        maxBuffer: options.runToEnd ? Infinity : MAX_BUFFER_BYTES,
       });
       return { code: 0, stdout, stderr, error: null };
     } catch (cause) {

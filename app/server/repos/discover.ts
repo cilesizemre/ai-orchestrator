@@ -122,22 +122,13 @@ async function inspectRepo(repoPath: string, root: string, allowedRoots: string[
   };
 }
 
-async function findRepoPaths(roots: string[]): Promise<DiscoveredPath[]> {
-  const seen = new Set<string>();
-  const found: DiscoveredPath[] = [];
-
-  for (const root of roots) {
-    await walkDir(root, root, 0, seen, found);
-  }
-
-  return found;
+interface RootScan {
+  allowedRoots: string[];
+  found: DiscoveredPath[];
+  plainRoots: string[];
 }
 
-export async function discoverRepoPaths(roots: string[]): Promise<DiscoveredPath[]> {
-  return findRepoPaths(await resolveAllowedRoots(roots));
-}
-
-export async function discoverRepos(roots: string[]): Promise<RepoInfo[]> {
+async function scanRoots(roots: string[]): Promise<RootScan> {
   const allowedRoots = await resolveAllowedRoots(roots);
   const seen = new Set<string>();
   const found: DiscoveredPath[] = [];
@@ -150,6 +141,25 @@ export async function discoverRepos(roots: string[]): Promise<RepoInfo[]> {
       plainRoots.push(root);
     }
   }
+
+  return { allowedRoots, found, plainRoots };
+}
+
+export interface KnownRepo {
+  path: string;
+  isGitRepo: boolean;
+}
+
+export async function findKnownRepo(roots: string[], repoPath: string): Promise<KnownRepo | null> {
+  const { found, plainRoots } = await scanRoots(roots);
+  if (found.some((entry) => entry.path === repoPath)) {
+    return { path: repoPath, isGitRepo: true };
+  }
+  return plainRoots.includes(repoPath) ? { path: repoPath, isGitRepo: false } : null;
+}
+
+export async function discoverRepos(roots: string[]): Promise<RepoInfo[]> {
+  const { allowedRoots, found, plainRoots } = await scanRoots(roots);
 
   const results: RepoInfo[] = new Array<RepoInfo>(found.length + plainRoots.length);
   let cursor = 0;

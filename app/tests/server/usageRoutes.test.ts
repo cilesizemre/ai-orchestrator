@@ -6,6 +6,7 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import type { CliRoutesContext } from '../../server/cli/context.js';
 import { registerUsageRoutes } from '../../server/cli/usageRoutes.js';
 import { cliUsageFixture, usageRepo, usageSince } from '../fixtures/cliUsage.js';
+import { knownRepoIn } from '../fixtures/knownRepos.js';
 
 const app = express();
 const server = createServer(app);
@@ -17,6 +18,7 @@ registerUsageRoutes(app, {
   runImpl,
   runAi: vi.fn(),
   listRepos,
+  findRepo: async (repoPath) => knownRepoIn([usageRepo], repoPath),
   readSettings: vi.fn(),
   firstLaunch: false,
   getBaseEnv: () => ({}),
@@ -85,6 +87,7 @@ it('passes a discovered repository path as one argument and accepts a real leap 
     ['usage', '--repo', usageRepo.path, '--include-worktrees', '--since', since, '--json'],
     { timeoutMs: 30_000 },
   );
+  expect(listRepos).not.toHaveBeenCalled();
   expect(await response.json()).toEqual(report);
 });
 

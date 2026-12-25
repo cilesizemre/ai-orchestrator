@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, type MouseEvent, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useMemo, useRef, type MouseEvent, type ReactNode } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { AttachmentRef, Backend } from '../../shared/types.js';
@@ -7,6 +7,7 @@ import { formatBytes } from './attachments.js';
 import { copyText } from './clipboard.js';
 import { CopyButton } from './CopyButton.js';
 import {
+  isAppOriginUrl,
   openChatLink,
   shouldInterceptLinkClick,
   transformMarkdownUrl,
@@ -80,6 +81,84 @@ function MessageCopyButton({ text, className = '' }: { text: string; className?:
   );
 }
 
+const InsideLinkContext = createContext(false);
+
+function MarkdownLink({
+  href,
+  onOpenLink,
+  children,
+}: {
+  href: string | undefined;
+  onOpenLink?: MessageProps['onOpenLink'];
+  children?: ReactNode;
+}) {
+  const content = <InsideLinkContext.Provider value>{children}</InsideLinkContext.Provider>;
+  if (!href) {
+    return (
+      <a
+        className="text-accent underline hover:opacity-85"
+        onClick={(event) => event.preventDefault()}
+      >
+        {content}
+      </a>
+    );
+  }
+
+  const handleLinkClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (onOpenLink || shouldInterceptLinkClick(href)) {
+      event.preventDefault();
+      Promise.resolve(onOpenLink ? onOpenLink(href) : openChatLink(href))
+        .then((result) => {
+          if (result && result.ok === false) {
+            useAppStore.getState().setError(result.error || 'Failed to open link');
+          }
+        })
+        .catch((err: unknown) => {
+          useAppStore.getState().setError(err instanceof Error ? err.message : 'Failed to open link');
+        });
+    }
+  };
+
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      className="text-accent underline hover:opacity-85"
+      onClick={handleLinkClick}
+    >
+      {content}
+    </a>
+  );
+}
+
+function MarkdownImage({
+  src,
+  alt,
+  onOpenLink,
+}: {
+  src: string;
+  alt: string;
+  onOpenLink?: MessageProps['onOpenLink'];
+}) {
+  const insideLink = useContext(InsideLinkContext);
+  if (src && isAppOriginUrl(src)) {
+    return <img src={src} alt={alt} className="my-1 max-w-full rounded-[6px]" />;
+  }
+  if (!src) {
+    return alt ? <span>{alt}</span> : null;
+  }
+  const label = alt ? `${alt} (${src})` : src;
+  if (insideLink) {
+    return <span data-testid="remote-image">{label}</span>;
+  }
+  return (
+    <span data-testid="remote-image">
+      <MarkdownLink href={src} onOpenLink={onOpenLink}>{label}</MarkdownLink>
+    </span>
+  );
+}
+
 function createMarkdownComponents(onOpenLink?: MessageProps['onOpenLink']): Components {
   return {
     p: ({ children }) => <p className="my-1.5 leading-relaxed first:mt-0 last:mb-0">{children}</p>,
@@ -96,45 +175,12 @@ function createMarkdownComponents(onOpenLink?: MessageProps['onOpenLink']): Comp
     code: ({ children }) => (
       <code className="rounded bg-panel2 px-1.5 py-0.5 font-mono text-[12.5px] text-text">{children}</code>
     ),
-    a: ({ href, children }) => {
-      if (!href) {
-        return (
-          <a
-            className="text-accent underline hover:opacity-85"
-            onClick={(event) => event.preventDefault()}
-          >
-            {children}
-          </a>
-        );
-      }
-
-      const handleLinkClick = (event: MouseEvent<HTMLAnchorElement>) => {
-        if (onOpenLink || shouldInterceptLinkClick(href)) {
-          event.preventDefault();
-          Promise.resolve(onOpenLink ? onOpenLink(href) : openChatLink(href))
-            .then((result) => {
-              if (result && result.ok === false) {
-                useAppStore.getState().setError(result.error || 'Failed to open link');
-              }
-            })
-            .catch((err: unknown) => {
-              useAppStore.getState().setError(err instanceof Error ? err.message : 'Failed to open link');
-            });
-        }
-      };
-
-      return (
-        <a
-          href={href}
-          target="_blank"
-          rel="noreferrer"
-          className="text-accent underline hover:opacity-85"
-          onClick={handleLinkClick}
-        >
-          {children}
-        </a>
-      );
-    },
+    a: ({ href, children }) => (
+      <MarkdownLink href={href} onOpenLink={onOpenLink}>{children}</MarkdownLink>
+    ),
+    img: ({ src, alt }) => (
+      <MarkdownImage src={typeof src === 'string' ? src : ''} alt={alt ?? ''} onOpenLink={onOpenLink} />
+    ),
     table: ({ children }) => (
       <div className="my-2 overflow-x-auto">
         <table className="w-full border-collapse text-left text-[12.5px]">{children}</table>

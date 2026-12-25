@@ -283,6 +283,29 @@ describe('mergeWorktree and removeWorktree', () => {
 
     await expect(removeWorktree(wt)).rejects.toThrow(/not fully merged|branch -d/i);
     expect(await branchExists(repoDir, wt.branch)).toBe(true);
+    expect(await pathExists(wt.path)).toBe(true);
+  });
+
+  it('removeWorktree removes a merged worktree when the main checkout is on another branch', async () => {
+    const wt = await createWorktree(repoDir, rootDir, 'merged-elsewhere');
+    await commitFile(wt.path, 'elsewhere.txt', 'done\n', 'finish work');
+    expect((await mergeWorktree(wt)).ok).toBe(true);
+    await runGit(['checkout', '-q', '-b', 'other', 'HEAD~1'], repoDir);
+
+    await removeWorktree(wt);
+
+    expect(await pathExists(wt.path)).toBe(false);
+    expect(await branchExists(repoDir, wt.branch)).toBe(false);
+  });
+
+  it('rolls back the worktree folder and its new branch when git worktree add fails', async () => {
+    await fs.writeFile(path.join(repoDir, '.git', 'hooks', 'post-checkout'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+
+    await expect(createWorktree(repoDir, rootDir, 'hook-fails')).rejects.toThrow(/Could not create worktree/);
+
+    expect(await pathExists(path.join(rootDir, '.ai-worktrees', 'demo-repo-hook-fails'))).toBe(false);
+    expect(await branchExists(repoDir, 'ai/hook-fails')).toBe(false);
+    expect(await runGit(['worktree', 'list', '--porcelain'], repoDir)).not.toContain('hook-fails');
   });
 });
 
@@ -633,6 +656,7 @@ describe('worktree merge and remove over WS and SessionManager', () => {
       );
       expect(removeErr.message).toMatch(/not fully merged|branch -d/i);
       expect(await branchExists(repoDir, checkout.branch)).toBe(true);
+      expect(await pathExists(checkout.path)).toBe(true);
 
       const eventsRes = await fetch(`http://127.0.0.1:${server.port}/api/sessions/${sessionId}/events`, {
         headers: { Authorization: `Bearer ${server.token}` },

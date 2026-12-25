@@ -7,7 +7,8 @@ import type { Checkout, SessionMeta, SessionStatus, WorktreeStatus } from '../..
 import { isValidWorktreeSlug, MAX_SLUG_LENGTH, slugBase, TRAILING_HYPHENS_RE } from '../../shared/slug.js';
 
 const execFileAsync = promisify(execFile);
-const GIT_TIMEOUT_MS = 15_000;
+const GIT_READ_TIMEOUT_MS = 15_000;
+const GIT_CHANGE_TIMEOUT_MS = 10 * 60_000;
 const GIT_MAX_BUFFER = 2 * 1024 * 1024;
 const ROOTS_FILE_LABEL = '~/.config/deepseek-impl/roots';
 
@@ -115,15 +116,23 @@ function isUnderAnyRoot(targetPath: string, realRoots: string[]): boolean {
   return realRoots.some((root) => isPathUnderRoot(targetPath, root));
 }
 
-async function runGit(args: string[], cwd: string, env?: NodeJS.ProcessEnv): Promise<string> {
+async function execGit(args: string[], cwd: string, env: NodeJS.ProcessEnv | undefined, timeout: number): Promise<string> {
   const { stdout } = await execFileAsync('git', args, {
     cwd,
     env: env ?? process.env,
     shell: false,
-    timeout: GIT_TIMEOUT_MS,
+    timeout,
     maxBuffer: GIT_MAX_BUFFER,
   });
   return stdout;
+}
+
+function runGit(args: string[], cwd: string, env?: NodeJS.ProcessEnv): Promise<string> {
+  return execGit(args, cwd, env, GIT_READ_TIMEOUT_MS);
+}
+
+function changeGit(args: string[], cwd: string, env?: NodeJS.ProcessEnv): Promise<string> {
+  return execGit(args, cwd, env, GIT_CHANGE_TIMEOUT_MS);
 }
 
 async function pathExists(targetPath: string): Promise<boolean> {
@@ -319,15 +328,41 @@ export async function createPreparedWorktree(plan: PreparedWorktree, env?: NodeJ
   if (await pathExists(checkout.path)) {
     throw new Error(`Worktree directory already exists: ${checkout.path}`);
   }
+  if (await branchExists(checkout.repo, checkout.branch, env)) {
+    throw new Error(`Branch already exists: ${checkout.branch}`);
+  }
   try {
-    await runGit(['worktree', 'add', '-b', checkout.branch, checkout.path, initialCommit], checkout.repo, env);
+    await changeGit(['worktree', 'add', '-b', checkout.branch, checkout.path, initialCommit], checkout.repo, env);
     const directory = await fs.lstat(checkout.path, { bigint: true });
     if (!directory.isDirectory() || (await fs.realpath(checkout.path)) !== checkout.path) {
       throw new Error('Git did not create the expected worktree directory');
     }
     return { checkout, initialCommit, directory };
   } catch (err) {
-    throw new Error(`Could not create worktree "${checkout.path}" on branch "${checkout.branch}". ${gitErrorDetail(err)}`, { cause: err });
+    const message = `Could not create worktree "${checkout.path}" on branch "${checkout.branch}". ${gitErrorDetail(err)}`;
+    const cleanupError = await undoWorktreeAdd(checkout, initialCommit, env);
+    throw new Error(cleanupError ? `${message} Cleanup failed: ${cleanupError}` : message, { cause: err });
+  }
+}
+
+async function isRegisteredWorktree(repo: string, worktree: string, env?: NodeJS.ProcessEnv): Promise<boolean> {
+  const list = await runGit(['worktree', 'list', '--porcelain', '-z'], repo, env);
+  return list.split('\0').includes(`worktree ${worktree}`);
+}
+
+async function undoWorktreeAdd(checkout: WorktreeCheckout, initialCommit: string, env?: NodeJS.ProcessEnv): Promise<string | null> {
+  try {
+    if (await isRegisteredWorktree(checkout.repo, checkout.path, env)) {
+      await changeGit(['worktree', 'remove', '--force', '--force', checkout.path], checkout.repo, env);
+    } else {
+      await fs.rm(checkout.path, { recursive: true, force: true });
+    }
+    if (await branchExists(checkout.repo, checkout.branch, env)) {
+      await changeGit(['update-ref', '-d', `refs/heads/${checkout.branch}`, initialCommit], checkout.repo, env);
+    }
+    return null;
+  } catch (err) {
+    return gitErrorDetail(err);
   }
 }
 
@@ -353,12 +388,12 @@ export async function rollbackCreatedWorktree(created: CreatedWorktree, env?: No
       stat.birthtimeNs !== directory.birthtimeNs || changes.length > 0) {
     throw new Error('The worktree has changed since creation.');
   }
-  await runGit(['worktree', 'remove', checkout.path], checkout.repo, env);
+  await changeGit(['worktree', 'remove', checkout.path], checkout.repo, env);
   const remaining = await runGit(['worktree', 'list', '--porcelain', '-z'], checkout.repo, env);
   if (remaining.split('\0').includes(`branch ${ref}`)) {
     throw new Error('The branch is now checked out in another worktree.');
   }
-  await runGit(['update-ref', '-d', ref, initialCommit], checkout.repo, env);
+  await changeGit(['update-ref', '-d', ref, initialCommit], checkout.repo, env);
 }
 
 export interface WorktreeMergeRefs {
@@ -541,12 +576,12 @@ export async function mergeWorktree(
   }
 
   try {
-    await runGit(['merge', '--no-ff', '--commit', '--no-squash', '--no-edit', '-m', `Merge branch '${c.branch}'`, branchCommit], c.repo, env);
+    await changeGit(['merge', '--no-ff', '--commit', '--no-squash', '--no-edit', '-m', `Merge branch '${c.branch}'`, branchCommit], c.repo, env);
   } catch (err) {
     const conflictFiles = await getConflictingFiles(c.repo, env);
     const merging = await hasMergeHead(c.repo, env);
     if (conflictFiles.length > 0 || merging) {
-      await runGit(['merge', '--abort'], c.repo, env);
+      await changeGit(['merge', '--abort'], c.repo, env);
       return { ok: false, reason: 'conflict', files: conflictFiles };
     }
     const detail = gitErrorDetail(err);
@@ -622,6 +657,38 @@ export async function inspectWorktree(
   };
 }
 
+function plural(count: number, word: string): string {
+  return `${count} ${word}${count === 1 ? '' : 's'}`;
+}
+
+function worktreeRemovalBlocker(c: WorktreeCheckout, status: WorktreeStatus): string | null {
+  if (status.dirty) {
+    return `Worktree "${c.path}" has uncommitted changes in ${plural(status.dirtyFiles.length, 'file')}. Commit or discard them before removing it.`;
+  }
+  if (status.unmerged) {
+    return `Branch "${c.branch}" is not fully merged into "${c.base}" (${plural(status.unmergedCommits, 'commit')}). Merge it before removing the worktree.`;
+  }
+  return null;
+}
+
+export async function assertWorktreeRemovable(c: WorktreeCheckout, env?: NodeJS.ProcessEnv): Promise<WorktreeStatus> {
+  const status = await inspectWorktree(c, env);
+  const blocker = worktreeRemovalBlocker(c, status);
+  if (blocker) {
+    throw new Error(blocker);
+  }
+  return status;
+}
+
+async function changeGitOrFail(args: string[], c: WorktreeCheckout, env: NodeJS.ProcessEnv | undefined, label: string): Promise<void> {
+  try {
+    await changeGit(args, c.repo, env);
+  } catch (err) {
+    const detail = gitErrorDetail(err);
+    throw new Error(detail ? `${label} failed: ${detail}` : `${label} failed`);
+  }
+}
+
 export async function removeWorktree(
   c: WorktreeCheckout,
   env?: NodeJS.ProcessEnv,
@@ -634,37 +701,15 @@ export async function removeWorktree(
     throw new Error('Refusing to remove the main repository checkout');
   }
 
-  if (opts?.force) {
-    if (await pathExists(c.path)) {
-      try {
-        await runGit(['worktree', 'remove', '--force', c.path], c.repo, env);
-      } catch (err) {
-        const detail = gitErrorDetail(err);
-        throw new Error(detail ? `git worktree remove failed: ${detail}` : 'git worktree remove failed');
-      }
-    }
-    if (await branchExists(c.repo, c.branch, env)) {
-      try {
-        await runGit(['branch', '-D', c.branch], c.repo, env);
-      } catch (err) {
-        const detail = gitErrorDetail(err);
-        throw new Error(detail ? `git branch -D failed: ${detail}` : 'git branch -D failed');
-      }
-    }
-    return;
+  const force = Boolean(opts?.force);
+  if (!force) {
+    await assertWorktreeRemovable(c, env);
   }
-
-  try {
-    await runGit(['worktree', 'remove', c.path], c.repo, env);
-  } catch (err) {
-    const detail = gitErrorDetail(err);
-    throw new Error(detail ? `git worktree remove failed: ${detail}` : 'git worktree remove failed');
+  if ((await pathExists(c.path)) || (await isRegisteredWorktree(c.repo, c.path, env))) {
+    const args = force ? ['worktree', 'remove', '--force', c.path] : ['worktree', 'remove', c.path];
+    await changeGitOrFail(args, c, env, 'git worktree remove');
   }
-
-  try {
-    await runGit(['branch', '-d', c.branch], c.repo, env);
-  } catch (err) {
-    const detail = gitErrorDetail(err);
-    throw new Error(detail ? `git branch -d failed: ${detail}` : 'git branch -d failed');
+  if (await branchExists(c.repo, c.branch, env)) {
+    await changeGitOrFail(['branch', '-D', c.branch], c, env, 'git branch -D');
   }
 }

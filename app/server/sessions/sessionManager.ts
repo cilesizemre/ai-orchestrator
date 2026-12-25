@@ -36,6 +36,7 @@ import { createActivityProjection, createStageReferenceProjection } from '../act
 import { loadCatalog } from '../catalog/catalog.js';
 import { loginPath } from '../env/loginPath.js';
 import {
+  assertWorktreeRemovable,
   canonicalizePath,
   createPreparedWorktree,
   inspectWorktree,
@@ -58,7 +59,7 @@ import { readRoots } from '../repos/roots.js';
 import { defaultSettings, type Settings, type SettingsStore } from '../settings/settingsStore.js';
 import { buildChildEnv } from '../subscriptions/childEnv.js';
 import { runPreLaunchCommand } from '../subscriptions/preLaunch.js';
-import { buildPromptBlocks, prepareAttachments, sanitizePromptMessage } from './attachments.js';
+import { buildPromptBlocks, prepareAttachments, sanitizePromptMessage, validateAttachments } from './attachments.js';
 import { EventLog, type EventWindow } from './eventLog.js';
 import { roleText } from './roleText.js';
 import type { SessionStore } from './sessionStore.js';
@@ -553,6 +554,7 @@ export class SessionManager {
     if (!input.prompt.trim() && !(input.attachments && input.attachments.length > 0)) {
       throw new Error('Prompt is required');
     }
+    await validateAttachments(input.attachments ?? []);
     const titleSeed = input.prompt.trim() || input.attachments?.[0]?.name || 'Session';
     const checkoutOwner: CheckoutOwner = { id: crypto.randomUUID(), title: initialTitle(titleSeed) };
     const id = checkoutOwner.id;
@@ -717,7 +719,9 @@ export class SessionManager {
       await this.setStatus(active, 'running');
       if (!active.exited && !active.closing) {
         const releaseTurn = this.claimCheckout(active.checkoutKey, checkoutOwner);
-        void this.executePromptTurn(active, input.prompt, releaseTurn, input.attachments).finally(releaseTurn).catch(() => {});
+        void this.executePromptTurn(active, input.prompt, releaseTurn, input.attachments)
+          .finally(releaseTurn)
+          .catch((err: unknown) => this.reportFirstPromptFailure(active, err, requestId));
       }
       return active.meta;
     } catch (err) {
@@ -737,6 +741,15 @@ export class SessionManager {
       throw err;
     } finally {
       releaseStartup?.();
+    }
+  }
+
+  private reportFirstPromptFailure(active: ActiveSession, error: unknown, requestId: string | undefined): void {
+    if (active.closing || active.exited) return;
+    const message = `The first prompt failed: ${error instanceof Error ? error.message : String(error)}`;
+    this.recordExternalEvent(active.meta.id, 'status', { status: 'error', message });
+    if (requestId !== undefined) {
+      this.emit({ type: 'command.error', requestId, message });
     }
   }
 
@@ -910,8 +923,7 @@ export class SessionManager {
       throw new Error('Session is starting; try again when it is ready');
     }
     if (!active || !active.client || active.exited || active.closing || !active.meta.acpSessionId) {
-      const stored = await this.store.get(id);
-      if (stored && stored.doneAt !== null) {
+      if (await this.store.get(id)) {
         await this.open(id);
         active = this.active.get(id);
       }
@@ -1171,13 +1183,14 @@ export class SessionManager {
         throw new Error('Session is live; close or wait for it before removing the worktree');
       }
 
-      if (this.active.has(id)) {
-        await this.close(id);
-      }
-
       const resolvedPath = await this.getPathFn();
       const baseEnv = this.resolveBaseEnv();
       const gitEnv: NodeJS.ProcessEnv = { ...baseEnv, PATH: resolvedPath };
+      await assertWorktreeRemovable(meta.checkout, gitEnv);
+
+      if (this.active.has(id)) {
+        await this.close(id);
+      }
 
       await gitRemoveWorktree(meta.checkout, gitEnv);
       this.mergePreviews.delete(id);

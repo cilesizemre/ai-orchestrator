@@ -253,7 +253,7 @@ export function attachWebSocketServer(httpServer: http.Server, opts: AttachWsOpt
     }
 
     wss.handleUpgrade(req, socket, head, (ws) => {
-      if (!hasRequestToken(req.headers, opts.token)) {
+      if (!hasRequestToken(req.headers, opts.token, port)) {
         ws.close(4401, 'unauthorized');
         return;
       }

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import { inspectWorktree, mergeWorktree, removeWorktree, resolveCheckout } from '../../server/git/checkouts.js';
 import { startServer } from '../../server/index.js';
+import { MAX_PATH_ATTACHMENT_BYTES } from '../../server/sessions/attachments.js';
 import { parseClientCommand } from '../../server/ws.js';
 import type { ClientCommand, ServerEvent } from '../../shared/protocol.js';
 import type { Checkout, Team, WorktreeStatus } from '../../shared/types.js';
@@ -478,6 +479,140 @@ describe('session lifecycle WS and HTTP integration', () => {
           e.session.updatedAt !== markedAgain.session.updatedAt,
       );
       expect(reopenedByPrompt.session.doneAt).toBeNull();
+    } finally {
+      client.ws.close();
+      await server.close();
+    }
+  });
+
+  it('sends a prompt to a reopened session that is idle but not open', async () => {
+    const server = await startServer({
+      dataDir,
+      aiHome,
+      rootsFile,
+      baseEnv: { ...process.env, AI_ORCHESTRATOR_FAKE_AGENT: scenarioPath },
+    });
+    const client = await connectWs(server.port, server.token);
+    try {
+      client.sendCommand({
+        type: 'session.create',
+        requestId: 'create-reopen',
+        repo: repoDir,
+        choice: { kind: 'current' },
+        team: AGY_TEAM,
+        prompt: 'First task',
+      });
+      const created = await client.waitForEvent(
+        (e): e is Extract<ServerEvent, { type: 'session.updated' }> =>
+          e.type === 'session.updated' && e.requestId === 'create-reopen',
+      );
+      const sessionId = created.session.id;
+      await client.waitForEvent(
+        (e): e is Extract<ServerEvent, { type: 'session.updated' }> =>
+          e.type === 'session.updated' && e.session.id === sessionId && e.session.status === 'idle',
+      );
+
+      client.sendCommand({ type: 'session.markDone', requestId: 'done-reopen', sessionId, removeWorktree: false });
+      await client.waitForEvent(
+        (e): e is Extract<ServerEvent, { type: 'session.updated' }> =>
+          e.type === 'session.updated' && e.requestId === 'done-reopen',
+      );
+      client.sendCommand({ type: 'session.reopen', requestId: 'reopen-idle', sessionId });
+      const reopened = await client.waitForEvent(
+        (e): e is Extract<ServerEvent, { type: 'session.updated' }> =>
+          e.type === 'session.updated' && e.requestId === 'reopen-idle',
+      );
+      expect(reopened.session.doneAt).toBeNull();
+      expect(server.getActiveSessionCount()).toBe(0);
+
+      client.received.splice(0);
+      client.sendCommand({ type: 'session.prompt', requestId: 'prompt-after-reopen', sessionId, text: 'Continue' });
+      await client.waitForEvent(
+        (e): e is Extract<ServerEvent, { type: 'session.updated' }> =>
+          e.type === 'session.updated' && e.session.id === sessionId && e.session.status === 'running',
+      );
+      expect(client.received.some((e) => e.type === 'command.error' && e.requestId === 'prompt-after-reopen')).toBe(false);
+    } finally {
+      client.ws.close();
+      await server.close();
+    }
+  });
+
+  it('rejects a new session whose attachment is over the size limit before creating it', async () => {
+    const bigFile = path.join(tempDir, 'big.bin');
+    const handle = await fs.open(bigFile, 'w');
+    await handle.truncate(MAX_PATH_ATTACHMENT_BYTES + 1);
+    await handle.close();
+    const server = await startServer({
+      dataDir,
+      aiHome,
+      rootsFile,
+      baseEnv: { ...process.env, AI_ORCHESTRATOR_FAKE_AGENT: scenarioPath },
+    });
+    const client = await connectWs(server.port, server.token);
+    try {
+      client.sendCommand({
+        type: 'session.create',
+        requestId: 'create-big',
+        repo: repoDir,
+        choice: { kind: 'current' },
+        team: AGY_TEAM,
+        prompt: 'Read this file',
+        attachments: [{ name: 'big.bin', mimeType: 'application/octet-stream', size: MAX_PATH_ATTACHMENT_BYTES + 1, path: bigFile }],
+      });
+      const rejected = await client.waitForEvent(
+        (e): e is Extract<ServerEvent, { type: 'command.error' }> =>
+          e.type === 'command.error' && e.requestId === 'create-big',
+      );
+      expect(rejected.message).toMatch(/cannot be attached/);
+      const sessions = (await (await fetch(`http://127.0.0.1:${server.port}/api/sessions`, {
+        headers: { Authorization: `Bearer ${server.token}` },
+      })).json()) as unknown[];
+      expect(sessions).toEqual([]);
+      expect(client.received.some((e) => e.type === 'session.updated')).toBe(false);
+    } finally {
+      client.ws.close();
+      await server.close();
+    }
+  });
+
+  it('reports a first prompt that fails after the session starts', async () => {
+    const header = Buffer.alloc(33);
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(header);
+    header.writeUInt32BE(5000, 16);
+    header.writeUInt32BE(5000, 20);
+    const server = await startServer({
+      dataDir,
+      aiHome,
+      rootsFile,
+      baseEnv: { ...process.env, AI_ORCHESTRATOR_FAKE_AGENT: scenarioPath },
+    });
+    const client = await connectWs(server.port, server.token);
+    try {
+      client.sendCommand({
+        type: 'session.create',
+        requestId: 'create-bad-image',
+        repo: repoDir,
+        choice: { kind: 'current' },
+        team: AGY_TEAM,
+        prompt: 'Look at this',
+        attachments: [{ name: 'broken.png', mimeType: 'image/png', size: header.length, dataBase64: header.toString('base64') }],
+      });
+      const created = await client.waitForEvent(
+        (e): e is Extract<ServerEvent, { type: 'session.updated' }> =>
+          e.type === 'session.updated' && e.requestId === 'create-bad-image',
+      );
+      const failure = await client.waitForEvent(
+        (e): e is Extract<ServerEvent, { type: 'command.error' }> =>
+          e.type === 'command.error' && e.requestId === 'create-bad-image',
+      );
+      expect(failure.message).toMatch(/first prompt failed/i);
+      const logged = await client.waitForEvent(
+        (e): e is Extract<ServerEvent, { type: 'session.event' }> =>
+          e.type === 'session.event' && e.sessionId === created.session.id && e.event.kind === 'status' &&
+          (e.event.payload as { status?: unknown }).status === 'error',
+      );
+      expect((logged.event.payload as { message?: unknown }).message).toBe(failure.message);
     } finally {
       client.ws.close();
       await server.close();

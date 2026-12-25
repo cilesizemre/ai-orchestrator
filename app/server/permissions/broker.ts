@@ -8,6 +8,7 @@ import {
   requiresExactCommandRule,
   savableRuleFor,
   type PermissionRule,
+  type RuleOptions,
 } from './rules.js';
 
 export interface SessionContext {
@@ -21,6 +22,7 @@ export interface PermissionBrokerOptions {
   logAppEvent?: (sessionId: string, kind: string, payload: Record<string, unknown>) => void;
   onStatusChange?: (sessionId: string, status: 'waiting' | 'running') => Promise<void> | void;
   onEvent?: (event: ServerEvent) => void;
+  protectedNames?: readonly string[];
 }
 
 interface PendingEntry {
@@ -84,6 +86,7 @@ export class PermissionBroker {
     | ((sessionId: string, status: 'waiting' | 'running') => Promise<void> | void)
     | undefined;
   private readonly onEvent: ((event: ServerEvent) => void) | undefined;
+  private readonly ruleOptions: RuleOptions;
   private readonly pending = new Map<string, PendingEntry>();
   private ruleWriteQueue: Promise<void> = Promise.resolve();
 
@@ -93,6 +96,7 @@ export class PermissionBroker {
     this.logAppEvent = opts.logAppEvent;
     this.onStatusChange = opts.onStatusChange;
     this.onEvent = opts.onEvent;
+    this.ruleOptions = opts.protectedNames ? { protectedNames: opts.protectedNames } : {};
   }
 
   hasPending(sessionId: string): boolean {
@@ -123,7 +127,7 @@ export class PermissionBroker {
 
     const settings = await this.settingsStore.read();
     const matchedRule = repo
-      ? settings.permissionRules.find((rule) => matches(rule, { repo, checkoutPath, toolCall }))
+      ? settings.permissionRules.find((rule) => matches(rule, { repo, checkoutPath, toolCall }, this.ruleOptions))
       : undefined;
     const allowOnceOption = options.find((opt) => opt.kind === 'allow_once');
 
@@ -148,7 +152,7 @@ export class PermissionBroker {
     }
 
     const permissionId = crypto.randomUUID();
-    const rule = savableRuleFor({ repo, checkoutPath, toolCall });
+    const rule = savableRuleFor({ repo, checkoutPath, toolCall }, this.ruleOptions);
     const preview = rule ? { rule: previewRule(rule) } : {};
     let resolveAnswer!: (answer: PermissionAnswer) => void;
     const answerPromise = new Promise<PermissionAnswer>((resolve) => {

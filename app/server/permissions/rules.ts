@@ -31,10 +31,34 @@ const EXACT_ONLY_COMMANDS = new Set([
   'command', 'builtin', 'nohup', 'nice', 'time', 'timeout', 'caffeinate',
 ]);
 const FIND_ACTION_FLAGS = new Set(['-exec', '-execdir', '-ok', '-okdir', '-delete']);
+const GIT_VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env']);
+export const DEFAULT_PROTECTED_NAMES: readonly string[] = [
+  '.git', '.claude', '.codex', '.gemini', '.opencode', '.agents', '.agent', '_agents', '_agent', '.aws',
+];
 // Split command strings on whitespace runs.
 const WHITESPACE_RE = /\s+/;
 // Escape regex metacharacters in literal glob segments.
 const REGEX_META_RE = /[.+^${}()|[\]\\]/g;
+
+export interface RuleOptions {
+  protectedNames?: readonly string[];
+}
+
+export async function readProtectedNames(aiHome: string | null): Promise<readonly string[]> {
+  if (!aiHome) {
+    return DEFAULT_PROTECTED_NAMES;
+  }
+  try {
+    const text = await fs.promises.readFile(path.join(aiHome, 'config', 'protected-paths'), 'utf8');
+    const names = text.split('\n').map((line) => line.trim()).filter(Boolean);
+    return names.length > 0 ? names : DEFAULT_PROTECTED_NAMES;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      return DEFAULT_PROTECTED_NAMES;
+    }
+    throw err;
+  }
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -161,6 +185,20 @@ function resolveRequestDetails(request: PermissionRequestInfo): {
   return { kind, title, command, filePath };
 }
 
+function isInsidePath(targetPath: string, realBase: string): boolean {
+  const rel = toPosixPath(path.relative(realBase, normalizeRealPath(targetPath)));
+  return rel === '' || (rel !== '..' && !rel.startsWith('../') && !path.isAbsolute(rel));
+}
+
+function requestBasePath(request: PermissionRequestInfo): string {
+  return request.checkoutPath ?? request.repo;
+}
+
+function isGuardedEditPath(rel: string, options: RuleOptions | undefined): boolean {
+  const names = new Set((options?.protectedNames ?? DEFAULT_PROTECTED_NAMES).map((name) => name.toLowerCase()));
+  return rel.split('/').some((segment) => segment.startsWith('.') || names.has(segment.toLowerCase()));
+}
+
 function relativeToCheckout(filePath: string, basePath: string): string | null {
   if (!filePath.trim() || !basePath.trim()) {
     return null;
@@ -220,6 +258,46 @@ function commandWords(command: string): string[] {
   return trimmed.split(WHITESPACE_RE).filter((word) => word.length > 0);
 }
 
+function isGitProgram(word: string | undefined): boolean {
+  return word !== undefined && path.posix.basename(word) === 'git';
+}
+
+function withoutCheckoutGitDirectories(words: string[], basePath: string): string[] {
+  if (!isGitProgram(words[0]) || !basePath.trim()) {
+    return words;
+  }
+  const realBase = normalizeRealPath(basePath);
+  let cwd = realBase;
+  let index = 1;
+  while (words[index] === '-C' && words[index + 1] !== undefined) {
+    const next = path.resolve(cwd, words[index + 1]!);
+    if (!isInsidePath(next, realBase)) {
+      break;
+    }
+    cwd = next;
+    index += 2;
+  }
+  return [words[0]!, ...words.slice(index)];
+}
+
+function hasGitSubcommand(words: string[]): boolean {
+  let index = 1;
+  while (index < words.length && words[index]!.startsWith('-')) {
+    index += GIT_VALUE_OPTIONS.has(words[index]!) ? 2 : 1;
+  }
+  return index < words.length;
+}
+
+function isUsableCommandPattern(pattern: string): boolean {
+  const words = commandWords(pattern);
+  return words.length > 0 && (!isGitProgram(words[0]) || hasGitSubcommand(words));
+}
+
+function commandPrefix(words: string[]): string[] {
+  const first = words[1];
+  return first === undefined || first.startsWith('-') ? words : words.slice(0, 2);
+}
+
 function isGitConfigOverride(word: string): boolean {
   return word === '-c' || word === '--config-env' || word.startsWith('--config-env=');
 }
@@ -247,22 +325,21 @@ export function requiresExactCommandRule(command: string): boolean {
   return false;
 }
 
-export function ruleFor(request: PermissionRequestInfo): Omit<PermissionRule, 'id' | 'createdAt'> {
+export function ruleFor(request: PermissionRequestInfo, options?: RuleOptions): Omit<PermissionRule, 'id' | 'createdAt'> {
   const details = resolveRequestDetails(request);
 
   if (details.kind === 'execute') {
     const command = details.command ?? '';
-    const words = commandWords(command);
+    const words = withoutCheckoutGitDirectories(commandWords(command), requestBasePath(request));
     return {
       repo: request.repo,
       kind: 'execute',
-      pattern: (requiresExactCommandRule(command) ? words : words.slice(0, 2)).join(' '),
+      pattern: (requiresExactCommandRule(command) ? words : commandPrefix(words)).join(' '),
     };
   }
 
   if (details.kind === 'edit') {
-    const basePath = request.checkoutPath ?? request.repo;
-    const rel = details.filePath ? relativeToCheckout(details.filePath, basePath) : null;
+    const rel = details.filePath ? relativeToCheckout(details.filePath, requestBasePath(request)) : null;
     if (!rel) {
       return {
         repo: request.repo,
@@ -274,7 +351,7 @@ export function ruleFor(request: PermissionRequestInfo): Omit<PermissionRule, 'i
     return {
       repo: request.repo,
       kind: 'edit',
-      pattern: dir === '.' || dir === '' ? '**' : `${dir}/**`,
+      pattern: dir === '.' || dir === '' || isGuardedEditPath(rel, options) ? rel : `${dir}/**`,
     };
   }
 
@@ -285,21 +362,34 @@ export function ruleFor(request: PermissionRequestInfo): Omit<PermissionRule, 'i
   };
 }
 
-export function savableRuleFor(request: PermissionRequestInfo): Omit<PermissionRule, 'id' | 'createdAt'> | null {
+export function savableRuleFor(
+  request: PermissionRequestInfo,
+  options?: RuleOptions,
+): Omit<PermissionRule, 'id' | 'createdAt'> | null {
   if (!request.repo) {
     return null;
   }
-  const derived = ruleFor(request);
+  const derived = ruleFor(request, options);
   if (!derived.pattern.trim()) {
     return null;
   }
-  if (derived.kind === 'execute' && hasUnsafeShellSyntax(resolveRequestDetails(request).command ?? '')) {
-    return null;
+  if (derived.kind === 'execute') {
+    const command = resolveRequestDetails(request).command ?? '';
+    if (hasUnsafeShellSyntax(command) || !isUsableCommandPattern(derived.pattern)) {
+      return null;
+    }
+  }
+  if (derived.kind === 'edit') {
+    const filePath = resolveRequestDetails(request).filePath;
+    const rel = filePath ? relativeToCheckout(filePath, requestBasePath(request)) : null;
+    if (!rel || isGuardedEditPath(rel, options)) {
+      return null;
+    }
   }
   return derived;
 }
 
-export function matches(rule: PermissionRule, request: PermissionRequestInfo): boolean {
+export function matches(rule: PermissionRule, request: PermissionRequestInfo, options?: RuleOptions): boolean {
   if (!rule.repo || !request.repo) {
     return false;
   }
@@ -317,11 +407,11 @@ export function matches(rule: PermissionRule, request: PermissionRequestInfo): b
     if (!command || !command.trim() || hasUnsafeShellSyntax(command)) {
       return false;
     }
-    if (!rule.pattern.trim() || hasUnsafeShellSyntax(rule.pattern)) {
+    if (!isUsableCommandPattern(rule.pattern) || hasUnsafeShellSyntax(rule.pattern)) {
       return false;
     }
     const prefixWords = commandWords(rule.pattern);
-    const actualWords = commandWords(command);
+    const actualWords = withoutCheckoutGitDirectories(commandWords(command), requestBasePath(request));
     if (prefixWords.length === 0 || actualWords.length < prefixWords.length) {
       return false;
     }
@@ -340,9 +430,8 @@ export function matches(rule: PermissionRule, request: PermissionRequestInfo): b
     if (!rule.pattern.trim() || !details.filePath) {
       return false;
     }
-    const basePath = request.checkoutPath ?? request.repo;
-    const rel = relativeToCheckout(details.filePath, basePath);
-    if (!rel) {
+    const rel = relativeToCheckout(details.filePath, requestBasePath(request));
+    if (!rel || isGuardedEditPath(rel, options)) {
       return false;
     }
     return compileGlob(rule.pattern).test(rel);
