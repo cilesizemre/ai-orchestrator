@@ -219,8 +219,28 @@ install_agy_scripts() {
   return "$rc"
 }
 
+agy_subset_hash() {
+  jq -S -c 'with_entries(select(.key | startswith("ai-impl-")))' 2>/dev/null | shasum -a 256 | cut -d' ' -f1
+}
+
+write_hooks_atomic() {
+  local content=$1 tmp
+  mkdir -p "$(dirname "$AGY_HOOKS")"
+  tmp=$(mktemp "$AGY_HOOKS.XXXXXX") || return 1
+  if ! printf '%s\n' "$content" > "$tmp" || ! chmod 644 "$tmp"; then
+    rm -f "$tmp"
+    return 1
+  fi
+  if [ -f "$AGY_HOOKS" ] && [ ! -L "$AGY_HOOKS" ] && cmp -s "$tmp" "$AGY_HOOKS"; then
+    rm -f "$tmp"
+    chmod 644 "$AGY_HOOKS"
+    return 0
+  fi
+  mv -f "$tmp" "$AGY_HOOKS" || { rm -f "$tmp"; return 1; }
+}
+
 install_agy_hooks() {
-  local want rc=0
+  local want want_hash cur_subset cur_full known merged rc=0
   install_agy_scripts || rc=1
   if ! command -v jq >/dev/null 2>&1; then
     echo "install: jq not found; cannot write $AGY_HOOKS" >&2
@@ -231,15 +251,31 @@ install_agy_hooks() {
     echo "install: cannot render $REPO/agy/hooks.json" >&2
     return 1
   fi
-  if [ -e "$AGY_HOOKS" ] || [ -L "$AGY_HOOKS" ]; then
-    if ! jq -e 'type == "object" and (keys | all(startswith("ai-impl-")))' "$AGY_HOOKS" >/dev/null 2>&1; then
-      echo "install: ~/.gemini/config/hooks.json has other hooks; merge this by hand:" >&2
-      printf '%s\n' "$want" >&2
+  want_hash=$(agy_subset_hash <<< "$want") || return 1
+  if [ -L "$AGY_HOOKS" ]; then
+    echo "install: skip $AGY_HOOKS (not installed by this script or edited; delete it to reinstall)" >&2
+    return 1
+  fi
+  if [ -e "$AGY_HOOKS" ]; then
+    if ! jq -e 'type == "object"' "$AGY_HOOKS" >/dev/null 2>&1; then
+      echo "install: skip $AGY_HOOKS (not a JSON object)" >&2
       return 1
     fi
+    if jq -e 'keys | any(startswith("ai-impl-"))' "$AGY_HOOKS" >/dev/null 2>&1; then
+      cur_subset=$(agy_subset_hash < "$AGY_HOOKS") || return 1
+      cur_full=$(file_hash "$AGY_HOOKS") || return 1
+      known=$(manifest_get hooks.json)
+      if [ "$cur_subset" != "$want_hash" ] && { [ -z "$known" ] || { [ "$cur_subset" != "$known" ] && [ "$cur_full" != "$known" ]; }; }; then
+        echo "install: skip $AGY_HOOKS (not installed by this script or edited; delete it to reinstall)" >&2
+        return 1
+      fi
+    fi
+    merged=$(jq --argjson want "$want" 'with_entries(select(.key | startswith("ai-impl-") | not)) + $want' "$AGY_HOOKS") || return 1
+  else
+    merged=$want
   fi
-  mkdir -p "$(dirname "$AGY_HOOKS")"
-  install_managed hooks.json "$AGY_HOOKS" 644 printf '%s\n' "$want" || rc=1
+  write_hooks_atomic "$merged" || return 1
+  manifest_set hooks.json "$want_hash" || return 1
   return "$rc"
 }
 
@@ -363,20 +399,47 @@ uninstall_managed() {
   return 1
 }
 
+uninstall_agy_hooks() {
+  local keys known cur_subset cur_full rest
+  [ -e "$AGY_HOOKS" ] || [ -L "$AGY_HOOKS" ] || return 0
+  if [ ! -L "$AGY_HOOKS" ] && [ -f "$AGY_HOOKS" ] && command -v jq >/dev/null 2>&1 &&
+    jq -e 'type == "object"' "$AGY_HOOKS" >/dev/null 2>&1; then
+    if jq -e 'keys | any(startswith("ai-impl-")) | not' "$AGY_HOOKS" >/dev/null 2>&1; then
+      return 0
+    fi
+    known=$(manifest_get hooks.json)
+    cur_subset=$(agy_subset_hash < "$AGY_HOOKS") || cur_subset=""
+    cur_full=$(file_hash "$AGY_HOOKS") || cur_full=""
+    if [ -n "$known" ] && { [ "$cur_subset" = "$known" ] || [ "$cur_full" = "$known" ]; }; then
+      rest=$(jq 'with_entries(select(.key | startswith("ai-impl-") | not))' "$AGY_HOOKS") || rest=""
+      if [ -n "$rest" ]; then
+        if jq -e 'length == 0' <<< "$rest" >/dev/null 2>&1; then
+          rm -f "$AGY_HOOKS"
+          echo "uninstall: removed $AGY_HOOKS"
+          return 0
+        fi
+        if write_hooks_atomic "$rest"; then
+          echo "uninstall: removed ai-impl hooks from $AGY_HOOKS"
+          return 0
+        fi
+      fi
+    fi
+  fi
+  keys=$(jq -r 'keys | join(", ")' "$REPO/agy/hooks.json" 2>/dev/null) || keys="the ai-impl-* keys"
+  echo "uninstall: keep $AGY_HOOKS (edited or not installed by this script)" >&2
+  echo "uninstall: remove these keys from it by hand: $keys" >&2
+  SKIPPED=1
+}
+
 uninstall_agy() {
-  local name keys
+  local name
   for name in "${AGY_SCRIPTS[@]}"; do
     if ! uninstall_managed "$name" "$AGY_SHARE/$name"; then
       echo "uninstall: keep $AGY_SHARE/$name (edited or not installed by this script)" >&2
       SKIPPED=1
     fi
   done
-  if ! uninstall_managed hooks.json "$AGY_HOOKS"; then
-    keys=$(jq -r 'keys | join(", ")' "$REPO/agy/hooks.json" 2>/dev/null) || keys="the ai-impl-* keys"
-    echo "uninstall: keep $AGY_HOOKS (edited or not installed by this script)" >&2
-    echo "uninstall: remove these keys from it by hand: $keys" >&2
-    SKIPPED=1
-  fi
+  uninstall_agy_hooks
   rm -f "$AGY_MANIFEST"
   rmdir "$AGY_SHARE" 2>/dev/null || true
   rmdir "$(dirname "$AGY_SHARE")" 2>/dev/null || true

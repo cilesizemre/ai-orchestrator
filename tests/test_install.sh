@@ -224,7 +224,7 @@ test_uninstall_keeps_edited_and_foreign() {
   hooks=$(agy_hooks_file)
   printf 'exit 1
 ' >"$guard"
-  jq -c '. + {"my-hook": {}}' "$hooks" >"$TEST_TMP/hooks.json"
+  jq -c '."ai-impl-role" = {} | . + {"my-hook": {}}' "$hooks" >"$TEST_TMP/hooks.json"
   cp "$TEST_TMP/hooks.json" "$hooks"
   rm "$ai"
   ln -s /elsewhere/ai "$ai"
@@ -408,9 +408,34 @@ test_install_agy_hooks_refuses_foreign_keys() {
   run_install 2>"$TEST_TMP/install.err" || rc=$?
   assert_eq 1 "$rc" "install exit"
   assert_eq "$before" "$(cat "$hooks")" "foreign hooks.json changed"
-  assert_eq "install: ~/.gemini/config/hooks.json has other hooks; merge this by hand:" "$(head -n 1 "$TEST_TMP/install.err")" "message"
-  tail -n +2 "$TEST_TMP/install.err" | jq -e '."ai-impl-child-guard".PreToolUse[0].hooks[0].command' >/dev/null || fail "no JSON to merge"
+  grep -qF "install: skip $hooks" "$TEST_TMP/install.err" || fail "no conflict message: $(cat "$TEST_TMP/install.err")"
   expect_links
+}
+
+test_install_and_uninstall_merges_with_foreign_agy_hooks() {
+  local rc=0 hooks old_hash
+  hooks=$(agy_hooks_file)
+  mkdir -p "$(dirname "$hooks")"
+  printf '{"my-hook":{"PreToolUse":[{"matcher":"x"}]}}\n' >"$hooks"
+
+  run_install 2>"$TEST_TMP/install.err" || rc=$?
+  assert_eq 0 "$rc" "merge install exit: $(cat "$TEST_TMP/install.err")"
+  assert_eq '["ai-impl-child-guard","ai-impl-coordinator-guard","ai-impl-role","my-hook"]' "$(jq -c 'keys | sort' "$hooks")" "merged keys"
+  assert_eq '[{"matcher":"x"}]' "$(jq -c '."my-hook".PreToolUse' "$hooks")" "foreign hook preserved"
+
+  jq -c '."my-hook" = {"PreToolUse": [{"matcher": "y"}]} | ."ai-impl-old" = {}' "$hooks" >"$TEST_TMP/old.json"
+  cp "$TEST_TMP/old.json" "$hooks"
+  old_hash=$(jq -S -c 'with_entries(select(.key | startswith("ai-impl-")))' "$hooks" | shasum -a 256 | cut -d' ' -f1)
+  sed -i.bak "s|^\(hooks.json\) .*|\1 $old_hash|" "$(agy_share)/manifest"
+  run_install 2>"$TEST_TMP/install.err" || rc=$?
+  assert_eq 0 "$rc" "upgrade merge exit: $(cat "$TEST_TMP/install.err")"
+  assert_eq '["ai-impl-child-guard","ai-impl-coordinator-guard","ai-impl-role","my-hook"]' "$(jq -c 'keys | sort' "$hooks")" "upgraded merged keys"
+  assert_eq '[{"matcher":"y"}]' "$(jq -c '."my-hook".PreToolUse' "$hooks")" "edited foreign hook preserved"
+
+  "$REPO/install.sh" --uninstall >"$TEST_TMP/out" 2>"$TEST_TMP/err" || rc=$?
+  assert_eq 0 "$rc" "uninstall exit: $(cat "$TEST_TMP/err")"
+  assert_eq '{"my-hook":{"PreToolUse":[{"matcher":"y"}]}}' "$(jq -c . "$hooks")" "foreign hook kept after uninstall"
+  grep -qxF "uninstall: removed ai-impl hooks from $hooks" "$TEST_TMP/out" || fail "missing partial uninstall message: $(cat "$TEST_TMP/out")"
 }
 
 test_install_agy_hooks_refuses_invalid_json() {
