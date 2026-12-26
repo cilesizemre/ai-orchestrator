@@ -472,6 +472,32 @@ test_ai_help_mentions_implementer_alias() {
   grep -qxF '  A pick outside the chain exits 8.' "$TEST_TMP/out" || fail "chain and picks section: $(cat "$TEST_TMP/out")"
 }
 
+help_example_accounts() {
+  AI_ORCHESTRATOR_DATA_DIR="$TEST_TMP/data"
+  export AI_ORCHESTRATOR_DATA_DIR
+  mkdir -p "$AI_ORCHESTRATOR_DATA_DIR"
+  jq -n '
+    def account($id; $backend): {id: $id, name: $id, backend: $backend, enabled: true, isDefault: true,
+      showQuota: true, models: null, configDir: null, preLaunchCommand: null, env: {}};
+    {subscriptions: [account("codex"; "codex"), account("go"; "opencode")]}
+  ' >"$AI_ORCHESTRATOR_DATA_DIR/settings.json"
+  chmod 600 "$AI_ORCHESTRATOR_DATA_DIR/settings.json"
+}
+
+test_ai_help_examples_pass_dry_run() {
+  local examples line args rc
+  ai_dry --help
+  examples=$(sed -n 's/^ *ai \(--coordinator .*\)/\1/p' "$TEST_TMP/out")
+  [ -n "$examples" ] || fail "no ai examples in help: $(cat "$TEST_TMP/out")"
+  help_example_accounts
+  while IFS= read -r line; do
+    eval "args=($line)"
+    rc=0
+    ai_dry "${args[@]}" || rc=$?
+    assert_eq 0 "$rc" "exit for [ai $line]: $(cat "$TEST_TMP/err")"
+  done <<<"$examples"
+}
+
 stub_codex_cli() {
   mkdir -p "$TEST_TMP/bin" "$HOME/.codex"
   cat >"$TEST_TMP/bin/codex" <<'SH'

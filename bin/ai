@@ -190,7 +190,7 @@ Environment:
 Examples:
   ai --coordinator codex --implementor codex,agy --coordinator-model astra
   ai --coordinator codex --implementor opencode:high+fixed,agy:high
-  ai --coordinator agy --implementor codex,opencode --coordinator-model carbon -- -p "fix the tests"
+  ai --coordinator agy --implementor codex,opencode --coordinator-model carbon -- -i "fix the tests"
 EOF
 }
 
