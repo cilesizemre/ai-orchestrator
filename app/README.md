@@ -21,7 +21,7 @@ After running `./install.sh` from the repo root:
 - `ai-orchestrator --browser` starts the local loopback server (`127.0.0.1`) and opens the UI in the default browser.
 - `npm --prefix app run dev` builds and launches Electron directly.
 
-**Check for Updates…** looks for a newer commit in your local source checkout. After you approve the update, the app builds that commit with `npm ci` in a disposable checkout and verifies the packaged commit before installing it.
+**Check for Updates…** looks for a newer commit in your local source checkout. If the commit the app was built from is no longer in the checkout's history, for example after an amend or a rebase, it still offers the update and says that the checkout has diverged. After you approve the update, the app builds that commit with `npm ci` in a disposable checkout and verifies the packaged commit before installing it.
 
 Codex can be selected as coordinator through the **Codex · ChatGPT** subscription and added to the ordered implementer list. It reuses your current ChatGPT login in `CODEX_HOME` (normally `~/.codex`); the app does not store another copy of your credentials. The pinned ACP adapter includes a compatible Codex binary. API-key authentication is refused for this backend. Model availability and reasoning effort are validated against the signed-in account.
 

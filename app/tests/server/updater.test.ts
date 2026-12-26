@@ -111,16 +111,23 @@ describe('checkForUpdate', () => {
     expect(res.changedFiles).toEqual([]);
   });
 
-  it('distinguishes an unreadable checkout or missing built commit from a successful check', async () => {
+  it('fails the check for an unreadable checkout and offers an update when the built commit is missing', async () => {
     const { repo, initialCommit } = createRepo();
     const missingRepo = await checkForUpdate({ aiHome: path.join(repo, 'missing'), builtCommit: initialCommit, getPath });
     const missingCommit = await checkForUpdate({ aiHome: repo, builtCommit: '0'.repeat(40), getPath });
 
     expect(missingRepo).toMatchObject({ available: false, headCommit: null });
-    expect(missingCommit).toMatchObject({ available: false, headCommit: null });
+    expect(missingCommit).toEqual({
+      available: true,
+      history: 'unknown',
+      builtCommit: '0'.repeat(40),
+      headCommit: initialCommit,
+      commitCount: 0,
+      changedFiles: [],
+    });
   });
 
-  it.each(['ancestor', 'diverged'])('does not offer an update when the checkout is %s', async (history) => {
+  it('does not offer an update when the checkout is behind the build', async () => {
     const { repo, initialCommit } = createRepo();
     writeRepoFile(repo, 'app/source.txt', 'installed version\n');
     git(repo, 'add', 'app/source.txt');
@@ -128,15 +135,37 @@ describe('checkForUpdate', () => {
     const builtCommit = git(repo, 'rev-parse', 'HEAD');
 
     git(repo, 'checkout', '--detach', initialCommit);
-    if (history === 'diverged') {
-      writeRepoFile(repo, 'app/source.txt', 'divergent version\n');
-      git(repo, 'add', 'app/source.txt');
-      git(repo, 'commit', '-m', 'Divergent update');
-    }
 
     const result = await checkForUpdate({ aiHome: repo, builtCommit, getPath });
     expect(result).toEqual({
-      available: false, builtCommit, headCommit: git(repo, 'rev-parse', 'HEAD'), commitCount: 0, changedFiles: [],
+      available: false, builtCommit, headCommit: initialCommit, commitCount: 0, changedFiles: [],
+    });
+  });
+
+  it('offers an update when the built commit was amended away and later commits change the app', async () => {
+    const { repo } = createRepo();
+    writeRepoFile(repo, 'app/source.txt', 'installed version\n');
+    git(repo, 'add', 'app/source.txt');
+    git(repo, 'commit', '-m', 'Build installed version');
+    const builtCommit = git(repo, 'rev-parse', 'HEAD');
+
+    git(repo, 'commit', '--amend', '-m', 'Reworded build commit');
+    const amendedCommit = git(repo, 'rev-parse', 'HEAD');
+    expect(amendedCommit).not.toBe(builtCommit);
+    expect(await checkForUpdate({ aiHome: repo, builtCommit, getPath })).toEqual({
+      available: false, builtCommit, headCommit: amendedCommit, commitCount: 0, changedFiles: [],
+    });
+
+    writeRepoFile(repo, 'app/later.ts', 'export const later = 1;\n');
+    git(repo, 'add', 'app/later.ts');
+    git(repo, 'commit', '-m', 'Change app after amend');
+    expect(await checkForUpdate({ aiHome: repo, builtCommit, getPath })).toEqual({
+      available: true,
+      history: 'diverged',
+      builtCommit,
+      headCommit: git(repo, 'rev-parse', 'HEAD'),
+      commitCount: 2,
+      changedFiles: ['app/later.ts'],
     });
   });
 
@@ -150,6 +179,7 @@ describe('checkForUpdate', () => {
     const firstCheck = await checkForUpdate({ aiHome: repo, builtCommit: initialCommit, getPath });
     expect(firstCheck).toEqual({
       available: true,
+      history: 'ahead',
       builtCommit: initialCommit,
       headCommit: firstHead,
       commitCount: 1,
@@ -165,6 +195,7 @@ describe('checkForUpdate', () => {
     const secondCheck = await checkForUpdate({ aiHome: repo, builtCommit: initialCommit, getPath });
     expect(secondCheck).toEqual({
       available: true,
+      history: 'ahead',
       builtCommit: initialCommit,
       headCommit: secondHead,
       commitCount: 2,
@@ -258,6 +289,7 @@ describe('createUpdateController', () => {
   it('prompts automatically once per commit and lets users reopen the same prompt manually', async () => {
     let currentCheck: UpdateCheckResult = {
       available: true,
+      history: 'ahead',
       builtCommit: 'c0',
       headCommit: 'c1',
       commitCount: 2,
@@ -300,12 +332,38 @@ describe('createUpdateController', () => {
     expect(runBuild).not.toHaveBeenCalled();
   });
 
+  it.each([
+    {
+      history: 'diverged',
+      commitCount: 2,
+      message: 'A new version of ai-orchestrator is available (2 commits). Update now?',
+      detail: 'Your source checkout has diverged from the commit this app was built from.',
+    },
+    {
+      history: 'unknown',
+      commitCount: 0,
+      message: 'A new version of ai-orchestrator may be available. Update now?',
+      detail: 'The commit this app was built from is not in your source checkout, so the app cannot tell what changed.',
+    },
+  ] as const)('explains the $history history in the update prompt', async ({ history, commitCount, message, detail }) => {
+    const check = vi.fn(async (): Promise<UpdateCheckResult> => ({
+      ...currentBuild, available: true, history, headCommit: 'c1', commitCount, changedFiles: [],
+    }));
+    const { controller, showDialog, runUpdateBuild } = controllerForCheck(check);
+    showDialog.mockResolvedValueOnce(1);
+
+    await controller.checkNow();
+    expect(showDialog).toHaveBeenCalledOnce();
+    expect(showDialog).toHaveBeenCalledWith(expect.objectContaining({ message, detail, buttons: ['Update', 'Later'] }));
+    expect(runUpdateBuild).not.toHaveBeenCalled();
+  });
+
   it('shares the update prompt, build, and restart prompt across concurrent requests', async () => {
     const updatePrompt = deferred<number>();
     const build = deferred<BuildUpdateResult>();
     const restartPrompt = deferred<number>();
     const check = vi.fn(async (): Promise<UpdateCheckResult> => ({
-      ...currentBuild, available: true, headCommit: 'c1', commitCount: 1, changedFiles: ['app/main.ts'],
+      ...currentBuild, available: true, history: 'ahead', headCommit: 'c1', commitCount: 1, changedFiles: ['app/main.ts'],
     }));
     const { controller, showDialog, runUpdateBuild } = controllerForCheck(check);
     showDialog.mockReturnValueOnce(updatePrompt.promise).mockReturnValueOnce(restartPrompt.promise);
@@ -342,6 +400,7 @@ describe('createUpdateController', () => {
     const controller = createUpdateController({
       checkForUpdate: async () => ({
         available: true,
+        history: 'ahead',
         builtCommit: 'c0',
         headCommit: 'c1',
         commitCount: 1,
@@ -384,6 +443,7 @@ describe('createUpdateController', () => {
     const restartController = createUpdateController({
       checkForUpdate: async () => ({
         available: true,
+        history: 'ahead',
         builtCommit: 'c0',
         headCommit: 'c2',
         commitCount: 1,
@@ -415,6 +475,7 @@ describe('createUpdateController', () => {
     const controller = createUpdateController({
       checkForUpdate: async () => ({
         available: true,
+        history: 'ahead',
         builtCommit: 'c0',
         headCommit: 'c1',
         commitCount: 1,

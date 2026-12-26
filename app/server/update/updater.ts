@@ -28,11 +28,16 @@ export interface BuildInfo {
   builtAt: string;
 }
 
+export type CheckoutHistory = 'ahead' | 'diverged' | 'unknown';
+
 export type UpdateCheckResult = {
   builtCommit: string;
   commitCount: number;
   changedFiles: string[];
-} & ({ available: true; headCommit: string } | { available: false; headCommit: string | null });
+} & (
+  | { available: true; history: CheckoutHistory; headCommit: string }
+  | { available: false; headCommit: string | null }
+);
 
 export interface BuildUpdateResult {
   ok: boolean;
@@ -162,6 +167,21 @@ async function runReadOnlyGit(
   return stdout;
 }
 
+async function gitSucceeds(
+  gitBin: string,
+  aiHome: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+): Promise<boolean> {
+  try {
+    await runReadOnlyGit(gitBin, aiHome, args, env);
+    return true;
+  } catch (error) {
+    if (isRecord(error) && error.code === 1) return false;
+    throw error;
+  }
+}
+
 function updateEnvironment(baseEnv: NodeJS.ProcessEnv, resolvedPath: string): NodeJS.ProcessEnv {
   const env = Object.fromEntries(Object.entries(baseEnv).filter(([key]) => !key.startsWith('GIT_')));
   return { ...env, PATH: resolvedPath, GIT_NO_REPLACE_OBJECTS: '1' };
@@ -189,11 +209,27 @@ export async function checkForUpdate(opts: CheckForUpdateOptions): Promise<Updat
     if (!COMMIT_ID.test(headCommit)) return emptyResult(null);
     if (headCommit === opts.builtCommit) return emptyResult(headCommit);
 
-    try {
-      await runReadOnlyGit(gitBin, opts.aiHome, ['merge-base', '--is-ancestor', opts.builtCommit, headCommit], env);
-    } catch (error) {
-      if (isRecord(error) && error.code === 1) return emptyResult(headCommit);
-      throw error;
+    const isAncestor = (ancestor: string, descendant: string): Promise<boolean> =>
+      gitSucceeds(gitBin, opts.aiHome, ['merge-base', '--is-ancestor', ancestor, descendant], env);
+
+    const builtCommitKnown = await gitSucceeds(
+      gitBin, opts.aiHome, ['rev-parse', '--verify', '--quiet', `${opts.builtCommit}^{commit}`], env,
+    );
+    if (!builtCommitKnown) {
+      return {
+        available: true,
+        history: 'unknown',
+        builtCommit: opts.builtCommit,
+        headCommit,
+        commitCount: 0,
+        changedFiles: [],
+      };
+    }
+
+    let history: CheckoutHistory = 'ahead';
+    if (!await isAncestor(opts.builtCommit, headCommit)) {
+      if (await isAncestor(headCommit, opts.builtCommit)) return emptyResult(headCommit);
+      history = 'diverged';
     }
 
     const diffOut = await runReadOnlyGit(
@@ -219,6 +255,7 @@ export async function checkForUpdate(opts: CheckForUpdateOptions): Promise<Updat
 
     return {
       available: true,
+      history,
       builtCommit: opts.builtCommit,
       headCommit,
       commitCount,
@@ -440,6 +477,21 @@ export async function runUpdateBuild(opts: RunUpdateBuildOptions): Promise<Build
   }
 }
 
+function updatePromptText(check: Extract<UpdateCheckResult, { available: true }>): { message: string; detail?: string } {
+  if (check.history === 'unknown') {
+    return {
+      message: 'A new version of ai-orchestrator may be available. Update now?',
+      detail: 'The commit this app was built from is not in your source checkout, so the app cannot tell what changed.',
+    };
+  }
+  const unit = check.commitCount === 1 ? 'commit' : 'commits';
+  const message = `A new version of ai-orchestrator is available (${check.commitCount} ${unit}). Update now?`;
+  if (check.history === 'diverged') {
+    return { message, detail: 'Your source checkout has diverged from the commit this app was built from.' };
+  }
+  return { message };
+}
+
 export function createUpdateController(deps: UpdateControllerDeps): UpdateController {
   const tracker = createPromptTracker();
   const intervalMs = deps.intervalMs ?? UPDATE_CHECK_INTERVAL_MS;
@@ -466,7 +518,7 @@ export function createUpdateController(deps: UpdateControllerDeps): UpdateContro
             : {
               type: 'error',
               message: 'Could not check for updates',
-              detail: 'Make sure the ai-orchestrator source checkout is available and contains the commit used to build this app.',
+              detail: 'Make sure the ai-orchestrator source checkout is available.',
               buttons: ['OK'],
             });
         }
@@ -477,10 +529,9 @@ export function createUpdateController(deps: UpdateControllerDeps): UpdateContro
       }
       tracker.markPrompted(check.headCommit);
 
-      const unit = check.commitCount === 1 ? 'commit' : 'commits';
       const promptChoice = await deps.showDialog({
         type: 'info',
-        message: `A new version of ai-orchestrator is available (${check.commitCount} ${unit}). Update now?`,
+        ...updatePromptText(check),
         buttons: ['Update', 'Later'],
         defaultId: 0,
         cancelId: 1,
