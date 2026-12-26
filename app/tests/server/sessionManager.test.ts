@@ -537,6 +537,34 @@ describe('SessionManager', () => {
     }
   });
 
+  it('reports a failed agent title save and closes the session without an unhandled rejection', async () => {
+    const store = await SessionStore.open(dataDir);
+    const manager = makeManager(store, path.join(scenariosDir, 'hello.json'));
+    const put = store.put.bind(store);
+    vi.spyOn(store, 'put').mockImplementation(async (meta) => {
+      if (meta.title === 'Greeting') throw new Error('No space left on device');
+      return put(meta);
+    });
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
+    process.on('unhandledRejection', onUnhandled);
+    const logError = new Promise<string>((resolve) => {
+      manager.subscribe((event) => {
+        if (event.type === 'session.logError') resolve(event.sessionId);
+      });
+    });
+    try {
+      const session = await manager.create({ repo: repoDir, choice: { kind: 'current' }, team: agyTeam, prompt: 'Hello' });
+      expect(await logError).toBe(session.id);
+      await vi.waitFor(() => expect(manager.listLiveSessions().map(live => live.id)).not.toContain(session.id));
+      await new Promise(resolve => setTimeout(resolve, 30));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+      vi.mocked(store.put).mockRestore();
+    }
+  });
+
   it('watches the session plan file while the session is open and stops after close', async () => {
     const store = await SessionStore.open(dataDir);
     let manager!: SessionManager;

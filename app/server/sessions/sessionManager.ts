@@ -503,7 +503,7 @@ export class SessionManager {
   }
 
   recordExternalEvent(id: string, kind: string, payload: Record<string, unknown>): void {
-    void this.logAppEvent(id, kind, payload).catch((error: unknown) => this.reportLogError(id, error));
+    void this.logAppEvent(id, kind, payload).catch((error: unknown) => this.reportSaveError(id, 'event log', error));
   }
 
   async readEvents(id: string, after?: number): Promise<LoggedEvent[] | null> {
@@ -1540,7 +1540,7 @@ export class SessionManager {
     const activity = createActivityProjection();
     const references = createStageReferenceProjection();
     const stageLinks = new Map<string, string | null>();
-    const pending = EventLog.open(this.store.eventLogPath(id), (error) => this.reportLogError(id, error), (event) => {
+    const pending = EventLog.open(this.store.eventLogPath(id), (error) => this.reportSaveError(id, 'event log', error), (event) => {
       activity.observe(event);
       references.observe(event);
       const link = event.dir === 'app' && event.kind === 'stage.linked' ? stageLinkFromPayload(event.payload) : null;
@@ -1572,8 +1572,12 @@ export class SessionManager {
     this.historyPruneTimer.unref();
   }
 
-  private reportLogError(id: string, error: unknown): void {
-    console.error('Session ' + id + ': could not save the event log', error);
+  private saveMetaInBackground(meta: SessionMeta): void {
+    void this.store.put(meta).catch((error: unknown) => this.reportSaveError(meta.id, 'session details', error));
+  }
+
+  private reportSaveError(id: string, what: string, error: unknown): void {
+    console.error('Session ' + id + ': could not save the ' + what, error);
     this.emit({ type: 'session.logError', sessionId: id });
     if (this.active.has(id)) void this.close(id).catch(() => {});
   }
@@ -1722,7 +1726,7 @@ export class SessionManager {
               updatedAt: new Date().toISOString(),
             };
             const snapshot = active.meta;
-            void this.store.put(snapshot);
+            this.saveMetaInBackground(snapshot);
             this.emit({ type: 'session.updated', session: snapshot });
           }
         }
@@ -1740,7 +1744,7 @@ export class SessionManager {
               updatedAt: new Date().toISOString(),
             };
             const snapshot = active.meta;
-            void this.store.put(snapshot);
+            this.saveMetaInBackground(snapshot);
             this.recordExternalEvent(snapshot.id, 'mode', { mode: nextMode, source: 'agent' });
             this.emit({ type: 'session.updated', session: snapshot });
           }
