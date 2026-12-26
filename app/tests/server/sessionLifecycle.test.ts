@@ -876,4 +876,52 @@ describe('session lifecycle WS and HTTP integration', () => {
       await server.close();
     }
   });
+  it('removes the checkout copy of an attachment when the session is deleted', async () => {
+    const pdf = path.join(tempDir, 'private.pdf');
+    const pdfBytes = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x00, 0xff, 0x00, 0x01]);
+    await fs.writeFile(pdf, pdfBytes);
+    const server = await startServer({
+      dataDir,
+      aiHome,
+      rootsFile,
+      baseEnv: { ...process.env, AI_ORCHESTRATOR_FAKE_AGENT: scenarioPath },
+    });
+    const client = await connectWs(server.port, server.token);
+    try {
+      client.sendCommand({
+        type: 'session.create',
+        requestId: 'create-attach',
+        repo: repoDir,
+        choice: { kind: 'current' },
+        team: AGY_TEAM,
+        prompt: 'Read this file',
+        attachments: [{ name: 'private.pdf', mimeType: 'application/pdf', size: pdfBytes.length, path: pdf }],
+      });
+      const created = await client.waitForEvent(
+        (e): e is Extract<ServerEvent, { type: 'session.updated' }> =>
+          e.type === 'session.updated' && e.requestId === 'create-attach',
+      );
+      const sessionId = created.session.id;
+      await client.waitForEvent(
+        (e): e is Extract<ServerEvent, { type: 'prompt.accepted' }> =>
+          e.type === 'prompt.accepted' && e.requestId === 'create-attach',
+      );
+      const attachmentsRoot = path.join(repoDir, '.ai-attachments');
+      expect(await fs.readFile(path.join(attachmentsRoot, sessionId, 'private.pdf'))).toEqual(pdfBytes);
+
+      client.sendCommand({ type: 'session.delete', requestId: 'delete-attach', sessionId, removeWorktree: false });
+      await client.waitForEvent(
+        (e): e is Extract<ServerEvent, { type: 'session.deleted' }> =>
+          e.type === 'session.deleted' && e.requestId === 'delete-attach',
+      );
+
+      expect(await pathExists(path.join(dataDir, 'sessions', sessionId))).toBe(false);
+      expect(await pathExists(attachmentsRoot)).toBe(false);
+      expect(await pathExists(path.join(repoDir, 'README.md'))).toBe(true);
+      expect(await pathExists(pdf)).toBe(true);
+    } finally {
+      client.ws.close();
+      await server.close();
+    }
+  });
 });

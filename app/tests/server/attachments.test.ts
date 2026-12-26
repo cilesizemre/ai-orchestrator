@@ -14,6 +14,7 @@ import {
   MAX_TEXT_BYTES,
   prepareAttachments,
   readImageDimensions,
+  removeCheckoutAttachments,
   sanitizePromptMessage,
 } from '../../server/sessions/attachments.js';
 import { SessionStore } from '../../server/sessions/sessionStore.js';
@@ -413,5 +414,69 @@ describe('prepareAttachments', () => {
     } finally {
       await server.close();
     }
+  });
+});
+
+describe('removeCheckoutAttachments', () => {
+  function writeCheckoutCopy(checkout: string, sessionId: string, name: string): string {
+    const dir = path.join(checkout, '.ai-attachments', sessionId);
+    fs.mkdirSync(dir, { recursive: true });
+    const filePath = path.join(dir, name);
+    fs.writeFileSync(filePath, 'copy');
+    return filePath;
+  }
+
+  it('removes only the deleted session folder and keeps the shared folder while other sessions use it', async () => {
+    const checkout = makeTempDir('attach-remove-');
+    writeCheckoutCopy(checkout, 'sess-gone', 'a.pdf');
+    const kept = writeCheckoutCopy(checkout, 'sess-kept', 'b.pdf');
+
+    await removeCheckoutAttachments(checkout, 'sess-gone');
+
+    expect(fs.existsSync(path.join(checkout, '.ai-attachments', 'sess-gone'))).toBe(false);
+    expect(fs.readFileSync(kept, 'utf8')).toBe('copy');
+  });
+
+  it('removes the shared folder when the last session folder is gone', async () => {
+    const checkout = makeTempDir('attach-remove-last-');
+    writeCheckoutCopy(checkout, 'sess-last', 'a.pdf');
+
+    await removeCheckoutAttachments(checkout, 'sess-last');
+
+    expect(fs.existsSync(path.join(checkout, '.ai-attachments'))).toBe(false);
+  });
+
+  it('does nothing when the session copied no files or the checkout is gone', async () => {
+    const checkout = makeTempDir('attach-remove-none-');
+
+    await expect(removeCheckoutAttachments(checkout, 'sess-none')).resolves.toBeUndefined();
+    await expect(removeCheckoutAttachments(path.join(checkout, 'missing'), 'sess-none')).resolves.toBeUndefined();
+    expect(fs.existsSync(checkout)).toBe(true);
+  });
+
+  it('does not follow a symlinked attachments folder out of the checkout', async () => {
+    const checkout = makeTempDir('attach-remove-link-');
+    const outside = makeTempDir('attach-remove-outside-');
+    const outsideFile = writeCheckoutCopy(outside, 'sess-link', 'secret.txt');
+    fs.symlinkSync(path.join(outside, '.ai-attachments'), path.join(checkout, '.ai-attachments'));
+
+    await removeCheckoutAttachments(checkout, 'sess-link');
+
+    expect(fs.readFileSync(outsideFile, 'utf8')).toBe('copy');
+    expect(fs.lstatSync(path.join(checkout, '.ai-attachments')).isSymbolicLink()).toBe(true);
+  });
+
+  it('does not follow a symlinked session folder out of the checkout', async () => {
+    const checkout = makeTempDir('attach-remove-session-link-');
+    const outside = makeTempDir('attach-remove-session-outside-');
+    const outsideFile = path.join(outside, 'secret.txt');
+    fs.writeFileSync(outsideFile, 'secret');
+    fs.mkdirSync(path.join(checkout, '.ai-attachments'));
+    fs.symlinkSync(outside, path.join(checkout, '.ai-attachments', 'sess-link'));
+
+    await removeCheckoutAttachments(checkout, 'sess-link');
+
+    expect(fs.readFileSync(outsideFile, 'utf8')).toBe('secret');
+    expect(fs.lstatSync(path.join(checkout, '.ai-attachments', 'sess-link')).isSymbolicLink()).toBe(true);
   });
 });

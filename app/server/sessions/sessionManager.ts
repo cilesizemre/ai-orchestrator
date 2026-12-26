@@ -59,7 +59,13 @@ import { readRoots } from '../repos/roots.js';
 import { defaultSettings, type Settings, type SettingsStore } from '../settings/settingsStore.js';
 import { buildChildEnv } from '../subscriptions/childEnv.js';
 import { runPreLaunchCommand } from '../subscriptions/preLaunch.js';
-import { buildPromptBlocks, prepareAttachments, sanitizePromptMessage, validateAttachments } from './attachments.js';
+import {
+  buildPromptBlocks,
+  prepareAttachments,
+  removeCheckoutAttachments,
+  sanitizePromptMessage,
+  validateAttachments,
+} from './attachments.js';
 import { EventLog, type EventWindow } from './eventLog.js';
 import { roleText } from './roleText.js';
 import type { SessionStore } from './sessionStore.js';
@@ -1393,6 +1399,7 @@ export class SessionManager {
       if (opts.removeWorktree && meta.checkout.kind === 'worktree' && wtStatus?.isWorktree && wtStatus.exists) {
         await gitRemoveWorktree(meta.checkout, gitEnv, { force: Boolean(opts.force) });
       }
+      await removeCheckoutAttachments(meta.checkout.path, id);
 
       this.planWatcher?.unwatch(id);
       this.stageWatcher?.forgetSession(id);

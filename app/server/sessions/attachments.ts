@@ -559,6 +559,50 @@ function writeSource(source: AttachmentSource, targetPath: string): Promise<void
   return source.kind === 'path' ? fs.copyFile(source.path, targetPath) : fs.writeFile(targetPath, source.bytes);
 }
 
+function checkoutAttachmentsRoot(checkoutPath: string): string {
+  return path.join(checkoutPath, '.ai-attachments');
+}
+
+async function realpathIfExists(target: string): Promise<string | null> {
+  try {
+    return await fs.realpath(target);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      return null;
+    }
+    throw err;
+  }
+}
+
+async function removeDirIfEmpty(dir: string): Promise<void> {
+  try {
+    await fs.rmdir(dir);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code !== 'ENOTEMPTY' && code !== 'ENOENT') {
+      throw err;
+    }
+  }
+}
+
+export async function removeCheckoutAttachments(checkoutPath: string, sessionId: string): Promise<void> {
+  const realCheckout = await realpathIfExists(checkoutPath);
+  if (!realCheckout) {
+    return;
+  }
+  const realRoot = checkoutAttachmentsRoot(realCheckout);
+  const expectedDir = path.join(realRoot, sessionId);
+  if (path.dirname(expectedDir) !== realRoot) {
+    return;
+  }
+  const realDir = await realpathIfExists(path.join(checkoutAttachmentsRoot(checkoutPath), sessionId));
+  if (realDir !== expectedDir) {
+    return;
+  }
+  await fs.rm(realDir, { recursive: true, force: true });
+  await removeDirIfEmpty(realRoot);
+}
+
 async function copyIntoCheckoutAttachments(
   checkoutPath: string,
   sessionId: string,
@@ -567,7 +611,7 @@ async function copyIntoCheckoutAttachments(
   hash: string,
   env: NodeJS.ProcessEnv,
 ): Promise<{ targetPath: string; relativePath: string }> {
-  const targetDir = path.join(checkoutPath, '.ai-attachments', sessionId);
+  const targetDir = path.join(checkoutAttachmentsRoot(checkoutPath), sessionId);
   await fs.mkdir(targetDir, { recursive: true });
   await ensureAiAttachmentsExcluded(checkoutPath, env);
 
