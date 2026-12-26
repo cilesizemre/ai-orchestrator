@@ -76,6 +76,7 @@ The implementer never sees this conversation. The prompt holds:
 
 - A pick is `BACKEND[@ACCOUNT]:MODEL:EFFORT`. Effort is `low`, `medium`, `high`, `xhigh` or `max`.
 - The exact route must appear in the configured chain (else exit 8). Give picks in chain order.
+  - In a named chain, impl refuses picks out of chain order and duplicate picks (exit 8). A legacy chain checks neither.
 - Give a fallback pick on another configured account or backend in the same command when available.
   `impl run p.md --pick opencode:mid:high --pick agy:neon:high`
 - Run `impl usage` before each stage. Do not lead with a backend that is nearly out.
@@ -172,7 +173,7 @@ impl stages [--repo DIR | --all] [--json]
 impl prune --older-than <N>d [--repo DIR | --all] [--dry-run] [--refs]
 impl check [--repo DIR]
 impl usage [BACKEND | BACKEND@ACCOUNT]
-impl usage [BACKEND] [--repo DIR | --all] [--since YYYY-MM-DD] [--json]
+impl usage [BACKEND] [--repo DIR [--include-worktrees] | --all] [--since YYYY-MM-DD] [--json]
 impl plan set [--] "<title>" ["<title>" ...]
 impl plan done [--] <n> [<n> ...]
 impl plan show
@@ -264,7 +265,7 @@ Then come notes, the report, child stderr on failure, changes this round, change
 | 5 | child failed, or its output is incomplete | Read the notes, stderr and partial changes. Resume with feedback or another pick. |
 | 6 | impl saw a model that is not the expected one (a model it could not see is only a WARNING) | Stop. Tell the user. The changes are not published. They stay in `<state>/checkout` as untrusted. `impl workspace <stage-id> show` lists them. |
 | 7 | lock held by a live run, or by a run on another host (a dry run says `lock_held`) | Wait for that run to end, then retry. Do not remove the lock yourself. impl removes a lock whose owner died. |
-| 8 | Pick does not fit the configured chain: a route outside it, picks out of chain order, a duplicate pick, an ambiguous account, or a model the account does not allow | Pick an exact route from the chain, in chain order. |
+| 8 | Pick does not fit the configured chain: a route outside it, picks out of chain order or a duplicate pick (named chains only), an ambiguous account, or a model the account does not allow | Pick an exact route from the chain, in chain order. |
 | 9 | every pick out of quota (`all_quota`), or a private workspace is kept (`workspace_kept`, or `impl resume` refused a kept workspace), or an unfinished publish blocks the stage | See below. |
 | 129, 130, 143 | impl was stopped by HUP, INT (Ctrl-C) or TERM (`interrupted`) | Tell the user. The workspace is kept. Run `impl workspace <stage-id> show`. |
 
