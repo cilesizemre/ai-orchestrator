@@ -50,7 +50,28 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 GIT_SAFE_CONFIG="core.fsmonitor=false core.hooksPath=/dev/null diff.external= core.pager=cat credential.helper= protocol.ext.allow=never"
+NETWORK_ENV_KEYS="HTTP_PROXY http_proxy HTTPS_PROXY https_proxy ALL_PROXY all_proxy NO_PROXY no_proxy SSL_CERT_FILE SSL_CERT_DIR NODE_EXTRA_CA_CERTS"
 IGNORED_LIST_MAX=50
+
+network_child_env() {
+  local key
+  NETWORK_CHILD_ENV=()
+  for key in $NETWORK_ENV_KEYS; do
+    if [ -n "${!key:-}" ]; then
+      NETWORK_CHILD_ENV+=( "$key=${!key}" )
+    fi
+  done
+}
+
+active_network_env_names() {
+  local key out=""
+  for key in $NETWORK_ENV_KEYS; do
+    if [ -n "${!key:-}" ]; then
+      out="${out:+$out, }$key"
+    fi
+  done
+  printf '%s\n' "$out"
+}
 
 isolate_git_config() {
   local n=${GIT_CONFIG_COUNT:-0} kv

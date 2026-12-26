@@ -386,3 +386,15 @@ test_other_subscription_accounts_usage_named_target_requires_account_aware_chain
   grep -qF 'named usage target requires an account-aware session chain' "$TEST_TMP/err" ||
     fail "unclear error: $(cat "$TEST_TMP/out" "$TEST_TMP/err")"
 }
+
+test_other_subscription_accounts_allows_node_extra_ca_certs() {
+  named_native_fixture agy agy '{"NODE_EXTRA_CA_CERTS":"/tmp/corp-ca.pem"}'
+  agy_fake
+  agy_install_guard
+  named_native_check 0
+  if grep -qF 'NODE_EXTRA_CA_CERTS' "$TEST_TMP/out"; then
+    fail "NODE_EXTRA_CA_CERTS was dropped: $(cat "$TEST_TMP/out")"
+  fi
+  impl_run --pick agy@agy:flash:low || fail "agy run: $(cat "$TEST_TMP/out" "$TEST_TMP/err")"
+  grep -qxF 'NODE_EXTRA_CA_CERTS=/tmp/corp-ca.pem' "$FAKE_OUT/env" || fail "NODE_EXTRA_CA_CERTS missing in child env"
+}

@@ -98,6 +98,13 @@ def trusted_git_env():
     return {k: os.environ[k] for k in keys}
 
 
+NETWORK_ENV_KEYS = (
+    'HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy',
+    'ALL_PROXY', 'all_proxy', 'NO_PROXY', 'no_proxy',
+    'SSL_CERT_FILE', 'SSL_CERT_DIR', 'NODE_EXTRA_CA_CERTS',
+)
+
+
 def clean_env():
     keys = ('HOME', 'USER', 'LOGNAME', 'PATH', 'SHELL', 'LANG', 'TMPDIR', 'CODEX_HOME')
     result = {k: os.environ[k] for k in keys if k in os.environ}
@@ -107,9 +114,15 @@ def clean_env():
 
 
 def server_env():
-    names = filter(None, os.environ.get('AI_IMPL_ACCOUNT_ENV', '').split(','))
-    env = {key: os.environ[key] for key in names if key in os.environ}
-    env.update(clean_env())
+    base = clean_env()
+    env = dict(base)
+    for key in NETWORK_ENV_KEYS:
+        value = os.environ.get(key, '')
+        if value:
+            env[key] = value
+    for key in filter(None, os.environ.get('AI_IMPL_ACCOUNT_ENV', '').split(',')):
+        if key in os.environ and key not in base:
+            env[key] = os.environ[key]
     return env
 
 

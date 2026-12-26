@@ -80,17 +80,20 @@ oc_auth_present() {
     return "$?"
   fi
   git_trusted_env
-  out=$(env -i HOME="$HOME" PATH="$PATH" TERM=dumb "${GIT_TRUSTED_ENV[@]}" "$OC_BIN" auth list 2>/dev/null | tr -d '\033') || return 1
+  network_child_env
+  out=$(env -i HOME="$HOME" PATH="$PATH" TERM=dumb "${GIT_TRUSTED_ENV[@]}" ${NETWORK_CHILD_ENV[@]+"${NETWORK_CHILD_ENV[@]}"} "$OC_BIN" auth list 2>/dev/null | tr -d '\033') || return 1
   grep -Eq '^OpenCode([^A-Za-z].*)?[[:space:]]stored[[:space:]]*$' <<< "$out"
 }
 
 oc_child_env() {
   git_trusted_env
+  network_child_env
   OC_ENV=( env -i
     HOME="$HOME" USER="$OC_USER" LOGNAME="${LOGNAME:-$OC_USER}" PATH="$PATH"
     SHELL="${SHELL:-/bin/bash}" LANG="${LANG:-en_US.UTF-8}" TERM="${TERM:-dumb}"
     TMPDIR="${TMPDIR:-/tmp}"
     "${GIT_TRUSTED_ENV[@]}"
+    ${NETWORK_CHILD_ENV[@]+"${NETWORK_CHILD_ENV[@]}"}
     OPENCODE_CONFIG_DIR="$1"
     OPENCODE_CONFIG="$1/opencode.json"
     OPENCODE_DISABLE_CLAUDE_CODE=1

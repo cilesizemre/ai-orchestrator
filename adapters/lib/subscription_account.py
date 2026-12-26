@@ -28,6 +28,7 @@ BACKEND_MANAGED = {
     'deepseek': (frozenset({'DISABLE_AUTOUPDATER', 'DISABLE_BYPASS_PERMISSIONS_MODE', 'API_TIMEOUT_MS'}),
                  ('ANTHROPIC_', 'CLAUDE_')),
 }
+SHARED_PASSTHROUGH = frozenset({'NODE_EXTRA_CA_CERTS'})
 BACKEND_PASSTHROUGH = {'deepseek': frozenset({'CLAUDE_CODE_EXPERIMENTAL_CODE_MODE'})}
 SECRET_KEY = re.compile(r'token|secret|password|passwd|apikey|api_key|(^|_)(auth|key)(_|$)', re.IGNORECASE)
 SECRET_LENGTH = 8
@@ -54,7 +55,7 @@ def read_snapshot(backend):
 
 def managed(backend, key):
     keys, prefixes = BACKEND_MANAGED[backend]
-    if key in BACKEND_PASSTHROUGH.get(backend, ()):
+    if key in SHARED_PASSTHROUGH or key in BACKEND_PASSTHROUGH.get(backend, ()):
         return False
     return key in SHARED_MANAGED_KEYS or key in keys or key.startswith(SHARED_MANAGED_PREFIXES + prefixes)
 

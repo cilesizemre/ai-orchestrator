@@ -264,3 +264,45 @@ test_adapter_contract_codex_ignores_pythonpath_modules() {
   assert_eq 'child edit' "$(cat "$TEST_TMP/repo/$AC_EDIT")" "child edit in the repo"
   assert_no_file "$planted/secrets.py.ran"
 }
+
+test_adapter_contract_passes_network_env_and_reports_in_check() {
+  local backend env_file rc=0
+  for backend in deepseek opencode agy codex; do
+    ac_setup "$backend"
+    ac_fresh
+    if [ "$backend" = codex ]; then
+      printf '{"git_probe":true,"edit":"child.txt"}\n' >"$TEST_TMP/repo/scenario.json"
+      env_file="$TEST_TMP/repo/git-probe/env"
+    else
+      "ac_case_$backend" success
+      env_file="$FAKE_OUT/env"
+    fi
+    HTTPS_PROXY=http://proxy.example:8443 \
+    NO_PROXY=localhost,127.0.0.1 \
+    SSL_CERT_FILE=/tmp/ca.pem \
+    NODE_EXTRA_CA_CERTS=/tmp/node-ca.pem \
+    UNRELATED_SECRET=drop-me \
+      impl_run --pick "$(ac_pick "$backend")" || rc=$?
+    assert_eq 0 "$rc" "$backend network env run: $(tail -n 5 "$TEST_TMP/err")"
+    grep -qxF 'HTTPS_PROXY=http://proxy.example:8443' "$env_file" || fail "$backend missing HTTPS_PROXY"
+    grep -qxF 'NO_PROXY=localhost,127.0.0.1' "$env_file" || fail "$backend missing NO_PROXY"
+    grep -qxF 'SSL_CERT_FILE=/tmp/ca.pem' "$env_file" || fail "$backend missing SSL_CERT_FILE"
+    grep -qxF 'NODE_EXTRA_CA_CERTS=/tmp/node-ca.pem' "$env_file" || fail "$backend missing NODE_EXTRA_CA_CERTS"
+    if grep -qF 'UNRELATED_SECRET=' "$env_file"; then fail "$backend leaked UNRELATED_SECRET"; fi
+
+    if [ "$backend" = opencode ]; then
+      grep -qxF 'HTTPS_PROXY=http://proxy.example:8443' "$FAKE_OUT/auth/env" || fail "opencode auth missing HTTPS_PROXY"
+    fi
+    rm -f "$env_file"
+  done
+
+  rc=0
+  HTTPS_PROXY=http://user:secret-pass@proxy.example:8443 \
+  NO_PROXY=localhost,127.0.0.1 \
+  SSL_CERT_FILE=/tmp/ca.pem \
+  NODE_EXTRA_CA_CERTS=/tmp/node-ca.pem \
+    "$IMPL" check --repo "$TEST_TMP/repo" >"$TEST_TMP/out" 2>"$TEST_TMP/err" || rc=$?
+  grep -qxF 'network env: HTTPS_PROXY, NO_PROXY, SSL_CERT_FILE, NODE_EXTRA_CA_CERTS' "$TEST_TMP/out" ||
+    fail "missing network env line: $(cat "$TEST_TMP/out")"
+  if grep -qF 'secret-pass' "$TEST_TMP/out" "$TEST_TMP/err"; then fail "check printed proxy value"; fi
+}

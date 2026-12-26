@@ -204,6 +204,43 @@ class ImplementerTests(unittest.TestCase):
                 with self.assertRaises(impl.Failure):
                     impl.clean_env()
 
+    def test_server_env_passes_network_env_and_lets_account_override(self):
+        with mock.patch.dict(os.environ, {
+            'HTTPS_PROXY': 'http://outer-proxy.test:8443',
+            'NO_PROXY': 'localhost',
+            'NODE_EXTRA_CA_CERTS': '/tmp/outer-ca.pem',
+            'UNRELATED_SECRET': 'drop-me',
+        }):
+            command_env = impl.clean_env()
+            app_env = impl.server_env()
+        self.assertNotIn('HTTPS_PROXY', command_env)
+        self.assertNotIn('NODE_EXTRA_CA_CERTS', command_env)
+        self.assertEqual(app_env['HTTPS_PROXY'], 'http://outer-proxy.test:8443')
+        self.assertEqual(app_env['NO_PROXY'], 'localhost')
+        self.assertEqual(app_env['NODE_EXTRA_CA_CERTS'], '/tmp/outer-ca.pem')
+        self.assertNotIn('UNRELATED_SECRET', app_env)
+
+        with mock.patch.dict(os.environ, {
+            'HTTPS_PROXY': 'http://account-proxy.test:9000',
+            'NODE_EXTRA_CA_CERTS': '/tmp/account-ca.pem',
+            'PATH': '/evil/bin',
+            'HOME': '/evil/home',
+            'AI_IMPL_ACCOUNT_ENV': 'HTTPS_PROXY,NODE_EXTRA_CA_CERTS,PATH,HOME',
+        }):
+            override_env = impl.server_env()
+        self.assertEqual(override_env['HTTPS_PROXY'], 'http://account-proxy.test:9000')
+        self.assertEqual(override_env['NODE_EXTRA_CA_CERTS'], '/tmp/account-ca.pem')
+        self.assertEqual(override_env['PATH'], '/evil/bin')
+        with mock.patch.dict(os.environ, {
+            'AI_IMPL_ACCOUNT_ENV': 'HTTPS_PROXY,NODE_EXTRA_CA_CERTS,PATH,HOME',
+            'HTTPS_PROXY': 'http://account-proxy.test:9000',
+            'NODE_EXTRA_CA_CERTS': '/tmp/account-ca.pem',
+        }):
+            base = impl.clean_env()
+            override_env = impl.server_env()
+        self.assertEqual(override_env['PATH'], base['PATH'])
+        self.assertEqual(override_env['HOME'], base['HOME'])
+
     def test_broker_command_sees_trusted_git_variables(self):
         policy = impl.Policy(self.repo, ['printenv'])
         with mock.patch.dict(os.environ, {'GIT_DIR': '/tmp/x'}):

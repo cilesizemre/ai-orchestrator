@@ -77,11 +77,13 @@ cc_rules_file() {
 
 cc_child_env() {
   git_trusted_env
+  network_child_env
   CC_ENV=( env -i
     HOME="$HOME" USER="$CC_USER" LOGNAME="${LOGNAME:-$CC_USER}" PATH="$PATH"
     SHELL="${SHELL:-/bin/bash}" LANG="${LANG:-en_US.UTF-8}" TERM="${TERM:-dumb}"
     TMPDIR="${TMPDIR:-/tmp}"
     "${GIT_TRUSTED_ENV[@]}"
+    ${NETWORK_CHILD_ENV[@]+"${NETWORK_CHILD_ENV[@]}"}
     "$@"
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
     CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0

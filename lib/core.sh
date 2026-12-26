@@ -3015,7 +3015,7 @@ check_volume_line() {
 }
 
 cmd_check() {
-  local repo_arg="" code=0 fatal=0 rc chain target backend id routes=0 usable=""
+  local repo_arg="" code=0 fatal=0 rc chain target backend id routes=0 usable="" net_env=""
   while [ $# -gt 0 ]; do
     case $1 in
       --repo) [ $# -ge 2 ] || die 2 "--repo needs a value"; repo_arg=$2; shift 2 ;;
@@ -3047,6 +3047,8 @@ cmd_check() {
   check_python_line || fatal=1
   check_state_line || fatal=1
   check_volume_line
+  net_env=$(active_network_env_names)
+  if [ -n "$net_env" ]; then echo "network env: $net_env"; fi
   for target in $(printf '%s' "$chain" | tr ',' ' '); do
     backend=$target id=""
     if [ -n "$IMPLEMENTER_ROUTES" ]; then

@@ -60,11 +60,13 @@ agy_need() {
 
 agy_child_env() {
   git_trusted_env
+  network_child_env
   AGY_ENV=( env -i
     HOME="$HOME" USER="$AGY_USER" LOGNAME="${LOGNAME:-$AGY_USER}" PATH="$PATH"
     SHELL="${SHELL:-/bin/bash}" LANG="${LANG:-en_US.UTF-8}" TERM=dumb
     TMPDIR="${TMPDIR:-/tmp}"
     "${GIT_TRUSTED_ENV[@]}"
+    ${NETWORK_CHILD_ENV[@]+"${NETWORK_CHILD_ENV[@]}"}
     "$@"
   )
   subscription_account_command agy
