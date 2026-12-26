@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MAX_ATTACHMENT_BYTES } from '../../shared/attachmentLimits.js';
 import { canCompose, Composer, type ComposerCommand } from '../../web/chat/Composer.js';
 import { DiffView } from '../../web/diff/DiffView.js';
 import { RenameSessionDialog } from '../../web/sidebar/RenameSessionDialog.js';
@@ -369,5 +370,76 @@ describe('Composer', () => {
       expect(screen.getByText('b.ts')).toBeTruthy();
     });
     expect(screen.getAllByTestId('attachment-chip')).toHaveLength(4);
+  });
+
+  function fileOfSize(name: string, type: string, size: number): File {
+    const file = new File(['x'], name, { type });
+    Object.defineProperty(file, 'size', { value: size });
+    return file;
+  }
+
+  function pickFiles(files: File[]): void {
+    fireEvent.change(screen.getByTestId('composer-file-input'), { target: { files } });
+  }
+
+  it('refuses a file over the size limit at once without reading it', async () => {
+    render(<Composer sessionId="sess-1" status="idle" commands={COMMANDS} promptQueueing={false} onCancel={vi.fn()} />);
+    const big = fileOfSize('video.mov', 'video/quicktime', MAX_ATTACHMENT_BYTES + 1);
+    const read = vi.spyOn(big, 'arrayBuffer');
+
+    pickFiles([big]);
+
+    await waitFor(() => {
+      expect(screen.getByText('Attachment "video.mov" is 50.0 MB. Files over 50.0 MB cannot be attached.')).toBeTruthy();
+    });
+    expect(read).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('attachment-chip')).toBeNull();
+  });
+
+  it('refuses an upload that would take the files in one message over the size limit', async () => {
+    render(<Composer sessionId="sess-1" status="idle" commands={COMMANDS} promptQueueing={false} onCancel={vi.fn()} />);
+    const half = Math.floor(MAX_ATTACHMENT_BYTES / 2) + 1;
+
+    pickFiles([fileOfSize('first.bin', 'application/octet-stream', half)]);
+    await waitFor(() => {
+      expect(screen.getByText('first.bin')).toBeTruthy();
+    });
+    pickFiles([fileOfSize('second.bin', 'application/octet-stream', half)]);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText('"second.bin" was not attached. Uploaded files in one message must total 50.0 MB or less.'),
+      ).toBeTruthy();
+    });
+    expect(screen.getAllByTestId('attachment-chip')).toHaveLength(1);
+  });
+
+  it('sends an image that has a path on disk by path only', async () => {
+    const originalBridge = window.aiOrchestrator;
+    window.aiOrchestrator = { getPathForFile: () => '/Users/example/shot.png' };
+    try {
+      render(<Composer sessionId="sess-1" status="idle" commands={COMMANDS} promptQueueing={false} onCancel={vi.fn()} />);
+      const send = vi.spyOn(wsClient, 'send').mockReturnValue('prompt-1');
+      const image = new File([new Uint8Array([137, 80, 78, 71])], 'shot.png', { type: 'image/png' });
+      const read = vi.spyOn(image, 'arrayBuffer');
+
+      pickFiles([image]);
+      await waitFor(() => {
+        expect(screen.getByText('shot.png')).toBeTruthy();
+      });
+      const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+      fireEvent.change(textarea, { target: { value: 'Look' } });
+      fireEvent.keyDown(textarea, { key: 'Enter' });
+
+      expect(send).toHaveBeenCalledExactlyOnceWith({
+        type: 'session.prompt',
+        sessionId: 'sess-1',
+        text: 'Look',
+        attachments: [{ name: 'shot.png', mimeType: 'image/png', size: 4, path: '/Users/example/shot.png' }],
+      });
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      window.aiOrchestrator = originalBridge;
+    }
   });
 });

@@ -1,5 +1,6 @@
 import type http from 'node:http';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
+import { MAX_CLIENT_MESSAGE_BYTES } from '../shared/attachmentLimits.js';
 import type { ClientCommand, ServerEvent } from '../shared/protocol.js';
 import { MAX_SESSION_TITLE_LENGTH, normalizeSessionTitle } from '../shared/sessionTitle.js';
 import {
@@ -234,7 +235,11 @@ function sendEvent(ws: WebSocket, event: ServerEvent): void {
 }
 
 export function attachWebSocketServer(httpServer: http.Server, opts: AttachWsOptions): WsHub {
-  const wss = new WebSocketServer({ noServer: true, handleProtocols: selectWebSocketProtocol });
+  const wss = new WebSocketServer({
+    noServer: true,
+    handleProtocols: selectWebSocketProtocol,
+    maxPayload: MAX_CLIENT_MESSAGE_BYTES,
+  });
   const clients = new Set<WebSocket>();
 
   httpServer.on('upgrade', (req, socket, head) => {
@@ -278,6 +283,9 @@ export function attachWebSocketServer(httpServer: http.Server, opts: AttachWsOpt
           const message = err instanceof Error ? err.message : String(err);
           sendEvent(ws, { type: 'command.error', requestId: parsed.command.requestId, message });
         });
+      });
+      ws.on('error', () => {
+        clients.delete(ws);
       });
       ws.on('close', () => {
         clients.delete(ws);

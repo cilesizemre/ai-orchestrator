@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import { startServer, type RunningServer } from '../../server/index.js';
 import { attachWebSocketServer, type WsHub } from '../../server/ws.js';
+import { MAX_CLIENT_MESSAGE_BYTES } from '../../shared/attachmentLimits.js';
 import type { ClientCommand, ServerEvent } from '../../shared/protocol.js';
 import { webSocketProtocols, WS_PROTOCOL } from '../../shared/wsAuth.js';
 
@@ -383,4 +384,21 @@ describe('ws command parsing', () => {
       ws.close();
     }
   });
+
+  it('closes a socket that sends a message over the size limit and keeps serving new ones', async () => {
+    const { ws } = await openClient();
+    const closeCode = new Promise<number>((resolve) => {
+      ws.once('close', (code) => resolve(code));
+    });
+    ws.send('x'.repeat(MAX_CLIENT_MESSAGE_BYTES + 1));
+    expect(await closeCode).toBe(1009);
+
+    const next = await openClient();
+    try {
+      next.ws.send(JSON.stringify({ type: 'session.setMode', requestId: 'req-after-oversize', sessionId: 'sess-1', mode: 'plan' }));
+      expect((await waitForCommand('req-after-oversize')).type).toBe('session.setMode');
+    } finally {
+      next.ws.close();
+    }
+  }, 30_000);
 });

@@ -1,3 +1,4 @@
+import { attachmentTooLargeMessage, MAX_ATTACHMENT_BYTES, uploadsTooLargeMessage } from '../../shared/attachmentLimits.js';
 import type { PromptAttachmentInput } from '../../shared/types.js';
 
 export const SUPPORTED_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
@@ -125,6 +126,17 @@ export function hasDragFiles(dataTransfer: DataTransfer | null | undefined): boo
   return (dataTransfer.files?.length ?? 0) > 0;
 }
 
+async function readFileBase64(file: File): Promise<string> {
+  return arrayBufferToBase64(await file.arrayBuffer());
+}
+
+function imagePreviewUrl(file: File, mimeType: string, dataBase64: string | undefined): string | undefined {
+  if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+    return URL.createObjectURL(file);
+  }
+  return dataBase64 === undefined ? undefined : `data:${mimeType};base64,${dataBase64}`;
+}
+
 export async function fileToDraftAttachment(file: File): Promise<DraftAttachment> {
   const mimeType = inferMimeType(file);
   const name = file.name || (mimeType === 'image/png' ? 'pasted-image.png' : 'attachment');
@@ -133,6 +145,9 @@ export async function fileToDraftAttachment(file: File): Promise<DraftAttachment
     throw new Error(
       `Unsupported image type (${mimeType}) for "${name}". Supported types: PNG, JPEG, GIF, WebP.`,
     );
+  }
+  if (file.size > MAX_ATTACHMENT_BYTES) {
+    throw new Error(attachmentTooLargeMessage(name, file.size));
   }
 
   let diskPath = '';
@@ -147,44 +162,39 @@ export async function fileToDraftAttachment(file: File): Promise<DraftAttachment
       ? crypto.randomUUID()
       : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
-  if (image) {
-    const dataBase64 = arrayBufferToBase64(await file.arrayBuffer());
-    const previewUrl =
-      typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
-        ? URL.createObjectURL(file)
-        : `data:${mimeType};base64,${dataBase64}`;
-    return {
-      id,
-      name,
-      mimeType,
-      size: file.size,
-      kind: 'image',
-      previewUrl,
-      dataBase64,
-      ...(diskPath ? { path: diskPath } : {}),
-    };
-  }
-
+  const draft: DraftAttachment = { id, name, mimeType, size: file.size, kind: image ? 'image' : 'file' };
   if (diskPath) {
-    return {
-      id,
-      name,
-      mimeType,
-      size: file.size,
-      kind: 'file',
-      path: diskPath,
-    };
+    draft.path = diskPath;
+  } else {
+    draft.dataBase64 = await readFileBase64(file);
   }
+  const previewUrl = image ? imagePreviewUrl(file, mimeType, draft.dataBase64) : undefined;
+  if (previewUrl !== undefined) {
+    draft.previewUrl = previewUrl;
+  }
+  return draft;
+}
 
-  const dataBase64 = arrayBufferToBase64(await file.arrayBuffer());
-  return {
-    id,
-    name,
-    mimeType,
-    size: file.size,
-    kind: 'file',
-    dataBase64,
-  };
+function uploadSize(draft: DraftAttachment): number {
+  return draft.dataBase64 === undefined ? 0 : draft.size;
+}
+
+export function keepWithinUploadLimit(
+  existing: DraftAttachment[],
+  added: DraftAttachment[],
+): { kept: DraftAttachment[]; refused: DraftAttachment[]; error: string | null } {
+  let total = existing.reduce((sum, draft) => sum + uploadSize(draft), 0);
+  const kept: DraftAttachment[] = [];
+  const refused: DraftAttachment[] = [];
+  for (const draft of added) {
+    if (total + uploadSize(draft) > MAX_ATTACHMENT_BYTES) {
+      refused.push(draft);
+      continue;
+    }
+    total += uploadSize(draft);
+    kept.push(draft);
+  }
+  return { kept, refused, error: refused[0] ? uploadsTooLargeMessage(refused[0].name) : null };
 }
 
 export function draftToPromptInput(draft: DraftAttachment): PromptAttachmentInput {

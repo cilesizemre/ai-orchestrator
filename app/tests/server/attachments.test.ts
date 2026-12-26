@@ -10,7 +10,6 @@ import { startServer } from '../../server/index.js';
 import {
   buildPromptBlocks,
   MAX_IMAGE_BYTES,
-  MAX_PATH_ATTACHMENT_BYTES,
   MAX_TEXT_BYTES,
   prepareAttachments,
   readImageDimensions,
@@ -18,6 +17,7 @@ import {
   sanitizePromptMessage,
 } from '../../server/sessions/attachments.js';
 import { SessionStore } from '../../server/sessions/sessionStore.js';
+import { MAX_ATTACHMENT_BYTES } from '../../shared/attachmentLimits.js';
 import { buildTimeline } from '../../web/chat/timeline.js';
 
 const tempDirs: string[] = [];
@@ -306,7 +306,7 @@ describe('prepareAttachments', () => {
     fs.mkdirSync(checkout, { recursive: true });
     initGitRepo(checkout);
     const atLimit = path.join(root, 'limit.bin');
-    fs.writeFileSync(atLimit, Buffer.alloc(MAX_PATH_ATTACHMENT_BYTES, 7));
+    fs.writeFileSync(atLimit, Buffer.alloc(MAX_ATTACHMENT_BYTES, 7));
     const readFile = vi.spyOn(fs.promises, 'readFile');
 
     const res = await prepareAttachments({
@@ -319,10 +319,30 @@ describe('prepareAttachments', () => {
 
     expect(readFile.mock.calls.some(([target]) => String(target) === atLimit)).toBe(false);
     const ref = res.refs[0]!;
-    expect(ref.size).toBe(MAX_PATH_ATTACHMENT_BYTES);
+    expect(ref.size).toBe(MAX_ATTACHMENT_BYTES);
     const stored = fs.readFileSync(path.join(attachDir, ref.storedName));
     expect(ref.storedName.slice(0, 64)).toBe(crypto.createHash('sha256').update(stored).digest('hex'));
-    expect(fs.statSync(path.join(checkout, '.ai-attachments', 'sess-limit', 'limit.bin')).size).toBe(MAX_PATH_ATTACHMENT_BYTES);
+    expect(fs.statSync(path.join(checkout, '.ai-attachments', 'sess-limit', 'limit.bin')).size).toBe(MAX_ATTACHMENT_BYTES);
+  });
+
+  it('refuses uploaded data over 50 MB', async () => {
+    const root = makeTempDir('attach-data-huge-');
+    const checkout = path.join(root, 'repo');
+    const attachDir = path.join(root, 'attachments');
+    fs.mkdirSync(checkout, { recursive: true });
+    const dataBase64 = Buffer.alloc(MAX_ATTACHMENT_BYTES + 1, 7).toString('base64');
+
+    await expect(
+      prepareAttachments({
+        sessionId: 'sess-data-huge',
+        checkoutPath: checkout,
+        attachmentsDir: attachDir,
+        getPath,
+        attachments: [{ name: 'upload.bin', mimeType: 'application/octet-stream', size: 1, dataBase64 }],
+      }),
+    ).rejects.toThrow('Attachment "upload.bin" is 50.0 MB. Files over 50.0 MB cannot be attached.');
+    expect(fs.readdirSync(attachDir)).toEqual([]);
+    expect(fs.existsSync(path.join(checkout, '.ai-attachments'))).toBe(false);
   });
 
   it('orders prompt blocks text first, strips base64 from logged events, and replays thumbnails in timeline', () => {

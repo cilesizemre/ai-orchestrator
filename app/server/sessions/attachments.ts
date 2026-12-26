@@ -8,6 +8,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import type { ContentBlock } from '@agentclientprotocol/sdk';
+import { attachmentTooLargeMessage, MAX_ATTACHMENT_BYTES } from '../../shared/attachmentLimits.js';
 import type { AttachmentRef, PromptAttachmentInput } from '../../shared/types.js';
 import { loginPath } from '../env/loginPath.js';
 
@@ -16,7 +17,6 @@ const execFileAsync = promisify(execFile);
 export const MAX_IMAGE_DIMENSION = 2000;
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 export const MAX_TEXT_BYTES = 1024 * 1024;
-export const MAX_PATH_ATTACHMENT_BYTES = 50 * 1024 * 1024;
 export const SUPPORTED_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 
 const SIPS_BIN = '/usr/bin/sips';
@@ -474,8 +474,10 @@ async function resolveInsideCheckout(filePath: string, checkoutPath: string): Pr
 
 type AttachmentSource = { kind: 'path'; path: string; size: number } | { kind: 'data'; bytes: Buffer };
 
-function formatMegabytes(bytes: number): string {
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+function assertAttachmentSize(safeName: string, size: number): void {
+  if (size > MAX_ATTACHMENT_BYTES) {
+    throw new Error(attachmentTooLargeMessage(safeName, size));
+  }
 }
 
 async function statAttachmentPath(filePath: string, safeName: string) {
@@ -495,14 +497,11 @@ async function openAttachmentSource(input: PromptAttachmentInput, safeName: stri
     if (!stat.isFile()) {
       throw new Error(`Attachment "${safeName}" is not a regular file`);
     }
-    if (stat.size > MAX_PATH_ATTACHMENT_BYTES) {
-      throw new Error(
-        `Attachment "${safeName}" is ${formatMegabytes(stat.size)}. Files over ${formatMegabytes(MAX_PATH_ATTACHMENT_BYTES)} cannot be attached.`,
-      );
-    }
+    assertAttachmentSize(safeName, stat.size);
     return { kind: 'path', path: input.path, size: stat.size };
   }
   if (typeof input.dataBase64 === 'string') {
+    assertAttachmentSize(safeName, Buffer.byteLength(input.dataBase64, 'base64'));
     return { kind: 'data', bytes: Buffer.from(input.dataBase64, 'base64') };
   }
   throw new Error(`Attachment "${input.name}" has neither path nor data`);

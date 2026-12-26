@@ -14,7 +14,12 @@ import type {
   Team,
 } from '../../shared/types.js';
 import type { WorkspaceAction, WorkspaceResult } from '../../shared/workspace.js';
-import { fileToDraftAttachment, revokeDraftPreviews, type DraftAttachment } from '../chat/attachments.js';
+import {
+  fileToDraftAttachment,
+  keepWithinUploadLimit,
+  revokeDraftPreviews,
+  type DraftAttachment,
+} from '../chat/attachments.js';
 import { wsClient, type ClientCommandPayload, type ConnectionState } from './wsClient.js';
 import { apiFetch } from './serverAuth.js';
 
@@ -1064,10 +1069,11 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     if (files.length === 0 || get().draftByView[view]?.pendingRequestId) return;
     const { added, error } = await readDraftFiles(files);
     set((state) => ({
-      draftByView: updateDraft(state.draftByView, view, (draft) => ({
-        attachments: [...draft.attachments, ...added],
-        attachmentError: error,
-      })),
+      draftByView: updateDraft(state.draftByView, view, (draft) => {
+        const { kept, refused, error: limitError } = keepWithinUploadLimit(draft.attachments, added);
+        revokeDraftPreviews(refused);
+        return { attachments: [...draft.attachments, ...kept], attachmentError: error ?? limitError };
+      }),
     }));
   },
 

@@ -7,8 +7,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import { inspectWorktree, mergeWorktree, removeWorktree, resolveCheckout } from '../../server/git/checkouts.js';
 import { startServer } from '../../server/index.js';
-import { MAX_PATH_ATTACHMENT_BYTES } from '../../server/sessions/attachments.js';
 import { parseClientCommand } from '../../server/ws.js';
+import { MAX_ATTACHMENT_BYTES } from '../../shared/attachmentLimits.js';
 import type { ClientCommand, ServerEvent } from '../../shared/protocol.js';
 import type { Checkout, Team, WorktreeStatus } from '../../shared/types.js';
 
@@ -586,7 +586,7 @@ describe('session lifecycle WS and HTTP integration', () => {
   it('rejects a new session whose attachment is over the size limit before creating it', async () => {
     const bigFile = path.join(tempDir, 'big.bin');
     const handle = await fs.open(bigFile, 'w');
-    await handle.truncate(MAX_PATH_ATTACHMENT_BYTES + 1);
+    await handle.truncate(MAX_ATTACHMENT_BYTES + 1);
     await handle.close();
     const server = await startServer({
       dataDir,
@@ -603,7 +603,7 @@ describe('session lifecycle WS and HTTP integration', () => {
         choice: { kind: 'current' },
         team: AGY_TEAM,
         prompt: 'Read this file',
-        attachments: [{ name: 'big.bin', mimeType: 'application/octet-stream', size: MAX_PATH_ATTACHMENT_BYTES + 1, path: bigFile }],
+        attachments: [{ name: 'big.bin', mimeType: 'application/octet-stream', size: MAX_ATTACHMENT_BYTES + 1, path: bigFile }],
       });
       const rejected = await client.waitForEvent(
         (e): e is Extract<ServerEvent, { type: 'command.error' }> =>
