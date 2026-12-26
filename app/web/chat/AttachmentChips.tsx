@@ -18,9 +18,9 @@ export function AttachmentChips({ attachments, error, onRemove, onDismissError }
         <div
           role="alert"
           data-testid="attachment-error"
-          className="flex items-center justify-between gap-2 rounded-[8px] border border-err/45 bg-err/10 px-2.5 py-1.5 text-[12px] text-err"
+          className="flex items-start justify-between gap-2 rounded-[8px] border border-err/45 bg-err/10 px-2.5 py-1.5 text-[12px] text-err"
         >
-          <span className="min-w-0 truncate">{error}</span>
+          <span className="min-w-0 flex-1 break-words">{error}</span>
           <button type="button" onClick={onDismissError} className="shrink-0 text-[11px] underline">
             Dismiss
           </button>

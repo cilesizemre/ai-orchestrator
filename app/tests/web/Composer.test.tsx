@@ -390,7 +390,9 @@ describe('Composer', () => {
     pickFiles([big]);
 
     await waitFor(() => {
-      expect(screen.getByText('Attachment "video.mov" is 50.0 MB. Files over 50.0 MB cannot be attached.')).toBeTruthy();
+      const errorText = screen.getByText('Attachment "video.mov" is 50.0 MB. Files over 50.0 MB cannot be attached.');
+      expect(errorText.className).not.toContain('truncate');
+      expect(errorText.className).toContain('break-words');
     });
     expect(read).not.toHaveBeenCalled();
     expect(screen.queryByTestId('attachment-chip')).toBeNull();
