@@ -331,6 +331,7 @@ export function ChatView({
             role="assistant"
             text={item.text}
             backend={coordinatorBackend}
+            sessionId={sessionId}
           />
         );
       case 'thought':
@@ -340,7 +341,7 @@ export function ChatView({
       case 'toolGroup':
         return <ToolGroup key={`group-${index}`} calls={item.calls} label={item.label} />;
       case 'subagent':
-        return <SubagentCard key={item.id} item={item} />;
+        return <SubagentCard key={item.id} item={item} sessionId={sessionId} />;
       case 'stage':
         return (
           <StageCard

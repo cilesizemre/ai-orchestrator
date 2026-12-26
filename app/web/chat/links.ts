@@ -1,3 +1,4 @@
+import { sessionAttachmentPath, STORED_ATTACHMENT_NAME_RE } from '../../shared/attachmentPaths.js';
 import { apiFetch } from '../state/serverAuth.js';
 
 // Match ASCII control characters and DEL.
@@ -65,20 +66,28 @@ export function transformMarkdownUrl(url: string, key = 'href'): string {
   }
 }
 
-export function isAppOriginUrl(url: string): boolean {
+function parseAppOriginUrl(url: string): URL | null {
   if (typeof window === 'undefined' || !url.trim()) {
-    return false;
+    return null;
   }
   try {
     const target = new URL(url, window.location.href);
-    return target.origin !== 'null' && target.origin === window.location.origin;
+    return target.origin !== 'null' && target.origin === window.location.origin ? target : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
-export function appOriginHref(url: string): string {
-  return new URL(url, window.location.href).href;
+export function sessionAttachmentHref(url: string, sessionId: string | undefined): string | null {
+  const target = parseAppOriginUrl(url);
+  if (!sessionId || !target || target.search) {
+    return null;
+  }
+  const prefix = sessionAttachmentPath(sessionId, '');
+  if (!target.pathname.startsWith(prefix) || !STORED_ATTACHMENT_NAME_RE.test(target.pathname.slice(prefix.length))) {
+    return null;
+  }
+  return `${target.origin}${target.pathname}`;
 }
 
 export function shouldInterceptLinkClick(href: string): boolean {

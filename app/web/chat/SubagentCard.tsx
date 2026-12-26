@@ -9,14 +9,15 @@ export type SubagentItem = Extract<ChatItem, { kind: 'subagent' }>;
 
 export interface SubagentCardProps {
   item: SubagentItem;
+  sessionId: string;
 }
 
-function renderNestedItem(child: ChatItem, index: number) {
+function renderNestedItem(child: ChatItem, index: number, sessionId: string) {
   switch (child.kind) {
     case 'user':
       return <Message key={`u-${index}`} role="user" text={child.text} compact />;
     case 'assistant':
-      return <Message key={`a-${index}`} role="assistant" text={child.text} compact />;
+      return <Message key={`a-${index}`} role="assistant" text={child.text} sessionId={sessionId} compact />;
     case 'thought':
       return <Thought key={`t-${index}`} text={child.text} />;
     case 'tool':
@@ -24,7 +25,7 @@ function renderNestedItem(child: ChatItem, index: number) {
     case 'toolGroup':
       return <ToolGroup key={`tg-${index}`} calls={child.calls} label={child.label} />;
     case 'subagent':
-      return <SubagentCard key={child.id} item={child} />;
+      return <SubagentCard key={child.id} item={child} sessionId={sessionId} />;
     case 'stage':
       return (
         <div key={child.toolCallId} className="rounded-[8px] border border-line bg-win px-2.5 py-1.5 text-[12px] text-muted">
@@ -48,7 +49,7 @@ function renderNestedItem(child: ChatItem, index: number) {
   }
 }
 
-export function SubagentCard({ item }: SubagentCardProps) {
+export function SubagentCard({ item, sessionId }: SubagentCardProps) {
   const [open, setOpen] = useState(true);
 
   return (
@@ -80,7 +81,7 @@ export function SubagentCard({ item }: SubagentCardProps) {
           {item.items.length === 0 ? (
             <span className="text-muted">{item.stopped ? 'Stopped' : 'Running...'}</span>
           ) : (
-            item.items.map((child, index) => renderNestedItem(child, index))
+            item.items.map((child, index) => renderNestedItem(child, index, sessionId))
           )}
         </div>
       )}

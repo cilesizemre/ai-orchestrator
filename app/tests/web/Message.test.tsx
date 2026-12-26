@@ -1,10 +1,19 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Message } from '../../web/chat/Message.js';
+import { SubagentCard, type SubagentItem } from '../../web/chat/SubagentCard.js';
 import { useAppStore } from '../../web/state/store.js';
 import { TEST_AUTH_TOKEN } from './authTokenSetup.js';
 
 const originalAiOrchestrator = window.aiOrchestrator;
+const STORED_NAME = `${'0123456789abcdef'.repeat(4)}.png`;
+const ATTACHMENT_PATH = `/api/sessions/s1/attachments/${STORED_NAME}`;
+
+function mockImageFetch() {
+  return vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+    new Response(new Blob(['png'], { type: 'image/png' }), { status: 200 }),
+  );
+}
 
 afterEach(() => {
   cleanup();
@@ -74,20 +83,66 @@ describe('Message markdown links', () => {
     expect(screen.getByRole('link', { name: '//evil.example/other.png' })).toBeTruthy();
   });
 
-  it('loads a markdown image served by the app itself with the token header into a blob URL', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(new Blob(['png'], { type: 'image/png' }), { status: 200 }),
-    );
-    const { container } = render(<Message role="assistant" text="![chart](/api/sessions/s1/attachments/a.png)" />);
+  it('loads an attachment image of the current session with the token header into a blob URL', async () => {
+    const fetchSpy = mockImageFetch();
+    const { container } = render(<Message role="assistant" sessionId="s1" text={`![chart](${ATTACHMENT_PATH})`} />);
 
     await waitFor(() => {
       expect(container.querySelector('img')?.getAttribute('src')).toMatch(/^blob:/);
     });
     expect(container.querySelector('img')?.getAttribute('alt')).toBe('chart');
     expect(fetchSpy).toHaveBeenCalledWith(
-      new URL('/api/sessions/s1/attachments/a.png', window.location.href).href,
+      new URL(ATTACHMENT_PATH, window.location.href).href,
       expect.objectContaining({ headers: { Authorization: `Bearer ${TEST_AUTH_TOKEN}` } }),
     );
+  });
+
+  it.each([
+    ['another API route', '/api/subscriptions/agy/preflight'],
+    ['an API route with a query', '/api/cli/profiles?repo=x&profile=y'],
+    ['an absolute URL to another API route', `${window.location.origin}/api/subscriptions/agy/preflight`],
+    ['an attachment of another session', `/api/sessions/s2/attachments/${STORED_NAME}`],
+    ['an attachment name that is not a hash', '/api/sessions/s1/attachments/a.png'],
+    ['a path that leaves the attachments folder', `/api/sessions/s1/attachments/../../../subscriptions/agy/preflight`],
+    ['an encoded path that leaves the attachments folder', `/api/sessions/s1/attachments/%2e%2e/%2e%2e/%2e%2e/subscriptions/agy/preflight`],
+    ['an attachment path with a query', `${ATTACHMENT_PATH}?profile=y`],
+  ])('shows %s as link text without fetching it', async (_label, src) => {
+    const fetchSpy = mockImageFetch();
+    const { container } = render(<Message role="assistant" sessionId="s1" text={`![x](${src})`} />);
+
+    expect(container.querySelector('img')).toBeNull();
+    expect(screen.getByTestId('remote-image').textContent).toBe(`x (${src})`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('shows an attachment image as link text when the message has no session', async () => {
+    const fetchSpy = mockImageFetch();
+    const { container } = render(<Message role="assistant" text={`![x](${ATTACHMENT_PATH})`} />);
+
+    expect(container.querySelector('img')).toBeNull();
+    expect(screen.getByTestId('remote-image')).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('loads an attachment image in a nested subagent message of the current session', async () => {
+    const fetchSpy = mockImageFetch();
+    const inner: SubagentItem = {
+      kind: 'subagent',
+      id: 'inner',
+      title: 'Inner',
+      model: null,
+      effort: null,
+      items: [{ kind: 'assistant', text: `![chart](${ATTACHMENT_PATH})`, at: '2026-12-01T10:00:00.000Z' }],
+    };
+    const outer: SubagentItem = { ...inner, id: 'outer', title: 'Outer', items: [inner] };
+    const { container } = render(<SubagentCard item={outer} sessionId="s1" />);
+
+    await waitFor(() => {
+      expect(container.querySelector('img')?.getAttribute('src')).toMatch(/^blob:/);
+    });
+    expect(fetchSpy).toHaveBeenCalledWith(new URL(ATTACHMENT_PATH, window.location.href).href, expect.anything());
   });
 
   it('loads a user attachment image with the token header and revokes its blob URL on unmount', async () => {
@@ -117,7 +172,7 @@ describe('Message markdown links', () => {
 
   it('shows the alt text when an app image cannot be loaded', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('unauthorized', { status: 401 }));
-    render(<Message role="assistant" text="![chart](/api/sessions/s1/attachments/a.png)" />);
+    render(<Message role="assistant" sessionId="s1" text={`![chart](${ATTACHMENT_PATH})`} />);
 
     expect((await screen.findByTestId('image-load-failed')).textContent).toBe('chart');
   });

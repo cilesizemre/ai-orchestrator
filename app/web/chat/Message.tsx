@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useMemo, useRef, type MouseEvent, type ReactNode } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { sessionAttachmentPath } from '../../shared/attachmentPaths.js';
 import type { AttachmentRef, Backend } from '../../shared/types.js';
 import { useAppStore } from '../state/store.js';
 import { formatBytes } from './attachments.js';
@@ -8,9 +9,8 @@ import { AuthorizedImage } from './AuthorizedImage.js';
 import { copyText } from './clipboard.js';
 import { CopyButton } from './CopyButton.js';
 import {
-  appOriginHref,
-  isAppOriginUrl,
   openChatLink,
+  sessionAttachmentHref,
   shouldInterceptLinkClick,
   transformMarkdownUrl,
   type OpenChatLinkResult,
@@ -84,6 +84,7 @@ function MessageCopyButton({ text, className = '' }: { text: string; className?:
 }
 
 const InsideLinkContext = createContext(false);
+const MessageSessionContext = createContext<string | undefined>(undefined);
 
 function MarkdownLink({
   href,
@@ -144,8 +145,9 @@ function MarkdownImage({
   onOpenLink?: MessageProps['onOpenLink'];
 }) {
   const insideLink = useContext(InsideLinkContext);
-  if (src && isAppOriginUrl(src)) {
-    return <AuthorizedImage src={appOriginHref(src)} alt={alt} className="my-1 max-w-full rounded-[6px]" />;
+  const attachmentHref = sessionAttachmentHref(src, useContext(MessageSessionContext));
+  if (attachmentHref) {
+    return <AuthorizedImage src={attachmentHref} alt={alt} className="my-1 max-w-full rounded-[6px]" />;
   }
   if (!src) {
     return alt ? <span>{alt}</span> : null;
@@ -221,9 +223,7 @@ export function Message({
           {hasAttachments && (
             <div className={`flex flex-wrap gap-2 ${text ? 'mb-2' : ''}`}>
               {attachments!.map((ref) => {
-                const src = sessionId
-                  ? `/api/sessions/${encodeURIComponent(sessionId)}/attachments/${encodeURIComponent(ref.storedName)}`
-                  : '';
+                const src = sessionId ? sessionAttachmentPath(sessionId, ref.storedName) : '';
                 if (ref.kind === 'image') {
                   return (
                     <button
@@ -284,13 +284,15 @@ export function Message({
         </div>
       )}
       <div className="min-w-0 flex-1 text-[14px] text-text">
-        <Markdown
-          remarkPlugins={[remarkGfm]}
-          urlTransform={transformMarkdownUrl}
-          components={markdownComponents}
-        >
-          {text}
-        </Markdown>
+        <MessageSessionContext.Provider value={sessionId}>
+          <Markdown
+            remarkPlugins={[remarkGfm]}
+            urlTransform={transformMarkdownUrl}
+            components={markdownComponents}
+          >
+            {text}
+          </Markdown>
+        </MessageSessionContext.Provider>
         {text && <MessageCopyButton text={text} className="mt-1" />}
       </div>
     </div>

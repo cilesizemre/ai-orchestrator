@@ -94,3 +94,31 @@ it('keeps a pending permission answerable while the composer waits, and re-enabl
   expect(allow.disabled).toBe(false);
   expect(screen.getByText('Answer failed')).toBeTruthy();
 });
+
+it('loads an attachment image of the open session in an assistant message', async () => {
+  const storedName = `${'0123456789abcdef'.repeat(4)}.png`;
+  const attachmentPath = `/api/sessions/a/attachments/${storedName}`;
+  const fetchSpy = vi.mocked(globalThis.fetch).mockImplementation(async () =>
+    new Response(new Blob(['png'], { type: 'image/png' }), { status: 200 }),
+  );
+  useAppStore.setState({
+    eventsBySession: {
+      a: [{
+        seq: 1,
+        at: '2026-12-01T10:00:01.000Z',
+        dir: 'in',
+        kind: 'session/update',
+        payload: {
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: { sessionId: 'acp-a', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `![chart](${attachmentPath})` } } },
+        },
+      }],
+    },
+  });
+  render(renderChat('a'));
+
+  const image = await screen.findByAltText('chart');
+  await waitFor(() => expect(image.getAttribute('src')).toMatch(/^blob:/));
+  expect(fetchSpy).toHaveBeenCalledWith(new URL(attachmentPath, window.location.href).href, expect.anything());
+});

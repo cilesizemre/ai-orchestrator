@@ -8,6 +8,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import express, { type ErrorRequestHandler } from 'express';
 import { inspectLocalPath, localFileAction, resolveFileUrlPath } from '../electron/links.js';
+import { STORED_ATTACHMENT_NAME_RE } from '../shared/attachmentPaths.js';
 import type { ClientCommand, ServerEvent } from '../shared/protocol.js';
 import type { StageLogEvent } from '../shared/stageLogs.js';
 import { isCoordinatorSubscription } from '../shared/subscriptions.js';
@@ -57,9 +58,6 @@ const GIT_LS_FILES_TIMEOUT_MS = 5_000;
 const GIT_LS_FILES_MAX_BUFFER = 10 * 1024 * 1024;
 // The CLI's default round timeout is two hours.
 const STAGE_LOG_FOLLOW_TIMEOUT_MS = 125 * 60_000;
-
-// Match hashed stored attachment filenames (<sha256>.<ext>).
-const ATTACHMENT_NAME_RE = /^[a-f0-9]{64}\.[a-z0-9]+$/i;
 
 const ATTACHMENT_CONTENT_TYPES: Record<string, string> = {
   '.png': 'image/png',
@@ -475,7 +473,7 @@ async function startLockedServer(opts: StartServerOptions, serverLock: ServerLoc
   app.get('/api/sessions/:id/attachments/:name', async (req, res) => {
     const id = req.params.id;
     const name = req.params.name;
-    if (typeof id !== 'string' || typeof name !== 'string' || !ATTACHMENT_NAME_RE.test(name)) {
+    if (typeof id !== 'string' || typeof name !== 'string' || !STORED_ATTACHMENT_NAME_RE.test(name)) {
       res.status(400).json({ error: 'Invalid attachment request' });
       return;
     }
