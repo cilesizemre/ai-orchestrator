@@ -2454,9 +2454,16 @@ logs_end_newline() {
   if [ -n "$(tail -c 1 "$1" 2>/dev/null)" ]; then echo; fi
 }
 
+logs_summary_time() {
+  jq -r --arg key "$1" '.[$key] // empty' "$RDIR/summary.json" 2>/dev/null || true
+}
+
 logs_times() {
-  jq -r '"started_at: \(.started_at // "unknown")", "ended_at: \(.ended_at // "unknown")"' "$RDIR/summary.json" 2>/dev/null ||
-    printf '%s\n' "started_at: unknown" "ended_at: unknown"
+  local started ended
+  started=$(logs_summary_time started_at)
+  ended=$(logs_summary_time ended_at)
+  printf 'started_at: %s\n' "${started:-$(round_value started_at unknown)}"
+  printf 'ended_at: %s\n' "${ended:-unknown}"
 }
 
 logs_lists() {

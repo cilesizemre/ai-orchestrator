@@ -200,6 +200,8 @@ test_logs_follow_running_round() {
   assert_file "$STATE/$id/round-1/outcome"
   lg_has "running: yes"
   lg_has "status: running"
+  grep -qxF "started_at: $(cat "$STATE/$id/round-1/started_at")" "$TEST_TMP/lg.out" || fail "started_at: $(cat "$TEST_TMP/lg.out")"
+  lg_has "ended_at: unknown"
   assert_eq 1 "$(grep -cxF '  early' "$TEST_TMP/lg.out")" "early shown once"
   lg_has "  late token=[redacted]"
   lg_lacks "$LG_CANARY"
