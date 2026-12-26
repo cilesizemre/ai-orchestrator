@@ -252,3 +252,15 @@ test_adapter_contract_opencode() { ac_contract opencode; }
 test_adapter_contract_agy() { ac_contract agy; }
 
 test_adapter_contract_codex() { ac_contract codex; }
+
+test_adapter_contract_codex_ignores_pythonpath_modules() {
+  local rc=0 planted="$TEST_TMP/planted"
+  ac_setup codex
+  ac_fresh
+  ac_case_codex success
+  plant_python_modules "$planted" secrets
+  PYTHONPATH="$planted" impl_run --pick "$(ac_pick codex)" --pick stub:x:low || rc=$?
+  assert_eq 0 "$rc" "impl exit ($(tail -n 3 "$TEST_TMP/err"))"
+  assert_eq 'child edit' "$(cat "$TEST_TMP/repo/$AC_EDIT")" "child edit in the repo"
+  assert_no_file "$planted/secrets.py.ran"
+}

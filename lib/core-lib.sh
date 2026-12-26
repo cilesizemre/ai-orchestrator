@@ -91,7 +91,7 @@ private_dir() {
 }
 
 need_workspace_tools() {
-  python3 -B -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null || die 2 "Python 3.9 or newer is required"
+  python3 -I -B -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null || die 2 "Python 3.9 or newer is required"
 }
 
 valid_id() {

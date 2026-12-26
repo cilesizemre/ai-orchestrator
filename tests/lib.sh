@@ -66,6 +66,15 @@ assert_child_git_env() {
   if grep -q '^GIT_DIR=' "$out/env"; then fail "caller GIT_DIR reached the child"; fi
 }
 
+plant_python_modules() {
+  local dir=$1 module
+  shift
+  mkdir -p "$dir"
+  for module in "$@"; do
+    printf "open(__file__ + '.ran', 'w').close()\n" >"$dir/$module.py"
+  done
+}
+
 make_repo() {
   local dir="$1"
   mkdir -p "$dir"

@@ -463,10 +463,28 @@ test_workspace_editor_edit_next_to_child_edit() {
   grep -q '^+child-one$' "$stage/changes.patch" || fail "stage patch lacks the first edit"
 }
 
+ws_with_python_fault() {
+  local fault=$1 real bin="$TEST_TMP/fault-bin"
+  shift
+  real=$(command -v python3)
+  mkdir -p "$bin"
+  cat >"$bin/python3" <<EOF
+#!/bin/bash
+args=("\$@")
+while [ "\${1#-}" != "\$1" ]; do shift; done
+case \${1:-} in
+  */lib/round_workspace.py) export PYTHONPATH=$(printf '%q' "$fault"); exec $(printf '%q' "$real") -B "\$@" ;;
+esac
+exec $(printf '%q' "$real") "\${args[@]}"
+EOF
+  chmod +x "$bin/python3"
+  PATH="$bin:$PATH" "$@"
+}
+
 test_workspace_cleanup_failure_after_publish() {
   local rc=0 stage
   fb_env
-  PYTHONPATH="$REPO/tests/fixtures/workspace" STUB_STUB1_WRITES='a.txt=x' impl_run --pick stub1:a:low || rc=$?
+  STUB_STUB1_WRITES='a.txt=x' ws_with_python_fault "$REPO/tests/fixtures/workspace" impl_run --pick stub1:a:low || rc=$?
   assert_eq 0 "$rc" "exit"
   stage=$(only_stage)
   assert_eq published "$(cat "$stage/round-1/disposition")" "disposition"
@@ -479,6 +497,22 @@ test_workspace_cleanup_failure_after_publish() {
   STUB_STUB1_WRITES='b.txt=y' fb_resume "${stage##*/}" --pick stub1:a:low || rc=$?
   assert_eq 0 "$rc" "resume after a leftover checkout"
   assert_eq y "$(cat "$TEST_TMP/repo/b.txt")" "second round published"
+}
+
+test_workspace_helpers_ignore_pythonpath_modules() {
+  local rc=0 planted="$TEST_TMP/planted"
+  impl_env
+  make_repo "$TEST_TMP/repo"
+  plant_python_modules "$planted" uuid sitecustomize
+  PYTHONPATH="$planted" STUB_WRITES='a.txt=A' impl_run --pick stub:a:low || rc=$?
+  assert_eq 0 "$rc" "round exit: $(tail -n 3 "$TEST_TMP/err")"
+  assert_eq published "$(cat "$(only_stage)/round-1/disposition")" "disposition"
+  assert_eq A "$(cat "$TEST_TMP/repo/a.txt")" "published file"
+  rc=0
+  PYTHONPATH="$planted" "$IMPL" check --repo "$TEST_TMP/repo" >"$TEST_TMP/check.out" 2>&1 || rc=$?
+  assert_eq 0 "$rc" "check exit: $(cat "$TEST_TMP/check.out")"
+  assert_no_file "$planted/uuid.py.ran"
+  assert_no_file "$planted/sitecustomize.py.ran"
 }
 
 test_workspace_old_stage_resume() {
@@ -1626,8 +1660,8 @@ def kill_before_projecting(frame, event, _):
 
 sys.setprofile(kill_before_projecting)
 EOF
-  PYTHONPATH="$TEST_TMP/inject" STUB_WRITES='a.txt=A' STUB_SESSION='session-fixture' \
-    STUB_NOTES='api_equivalent_cost_usd: 0.25' impl_run --pick stub1:a:low || rc=$?
+  STUB_WRITES='a.txt=A' STUB_SESSION='session-fixture' STUB_NOTES='api_equivalent_cost_usd: 0.25' \
+    ws_with_python_fault "$TEST_TMP/inject" impl_run --pick stub1:a:low || rc=$?
   assert_eq 137 "$rc" "killed automatic publish"
   ws_set_stage
   assert_eq A "$(cat "$TEST_TMP/repo/a.txt")" "repo publish committed"
@@ -1719,7 +1753,7 @@ def full_disk(*args, **kwargs):
 
 shutil.copyfile = full_disk
 EOF
-  PYTHONPATH="$TEST_TMP/pyfix" impl_run --pick stub:a:low
+  ws_with_python_fault "$TEST_TMP/pyfix" impl_run --pick stub:a:low
 }
 
 test_workspace_seed_failure_records_not_started() {

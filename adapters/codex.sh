@@ -27,7 +27,7 @@ cx_helper() (
   git_trusted_env
   subscription_account_command codex
   exec env -u AI_IMPL_ACCOUNT_ENV "${GIT_TRUSTED_ENV[@]}" ${SUBSCRIPTION_ACCOUNT_COMMAND[@]+"${SUBSCRIPTION_ACCOUNT_COMMAND[@]}"} \
-    python3 "$CX_HELPER" "$1" --codex "$CX_BIN" --repo "${REPO:-$PWD}" "${@:2}" 3< <(subscription_settings_stream)
+    python3 -I -B "$CX_HELPER" "$1" --codex "$CX_BIN" --repo "${REPO:-$PWD}" "${@:2}" 3< <(subscription_settings_stream)
 )
 
 cx_readiness_error() {

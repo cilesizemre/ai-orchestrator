@@ -705,7 +705,7 @@ seed_failed() {
   exit "$ROUND_RC"
 }
 
-workspace() { ( umask "$USER_UMASK" && exec python3 "$IMPL_HOME/lib/round_workspace.py" "$1" "$REPO" "$RDIR" "${@:2}" ); }
+workspace() { ( umask "$USER_UMASK" && exec python3 -I -B "$IMPL_HOME/lib/round_workspace.py" "$1" "$REPO" "$RDIR" "${@:2}" ); }
 
 checkout_guard_state() {
   local REPO="$SDIR/checkout"
@@ -2978,7 +2978,7 @@ check_state_line() {
 
 check_python_line() {
   local version
-  if version=$(python3 -B -c 'import sys; v = sys.version_info; print("%d.%d.%d" % v[:3]); sys.exit(v < (3, 9))' 2>/dev/null); then
+  if version=$(python3 -I -B -c 'import sys; v = sys.version_info; print("%d.%d.%d" % v[:3]); sys.exit(v < (3, 9))' 2>/dev/null); then
     echo "python: $(command -v python3) ($version)"
     return 0
   fi
