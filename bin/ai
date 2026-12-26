@@ -48,7 +48,7 @@ ai_home() {
 
 AI_HOME=$(ai_home "${BASH_SOURCE[0]}")
 IMPL_BIN="$AI_HOME/bin/impl"
-AGY_SETTINGS="$HOME/.local/state/ai-impl/agy-coordinator-settings.json"
+AGY_SETTINGS="${AI_ORCHESTRATOR_STATE_ROOT:-$HOME/.local/state/ai-impl}/agy-coordinator-settings.json"
 # shellcheck source=/dev/null
 . "$AI_HOME/lib/catalog.sh"
 # shellcheck source=/dev/null
@@ -840,14 +840,14 @@ launch_agy() {
   if dry_run; then
     warn_missing_cli agy
     PLAN_FILE=$AGY_SETTINGS PLAN_FILE_CONTENT=$(agy_settings_json | jq -c .)
-    if [ "$DRY_JSON" = 1 ]; then print_plan_json; exit 0; fi
+    if [ "$DRY_JSON" = 1 ]; then print_plan_json "PATH=$AI_HOME/bin:$PATH"; exit 0; fi
     printf 'write %q %s\n' "$PLAN_FILE" "$PLAN_FILE_CONTENT"
-    print_plan
+    print_plan "PATH=$AI_HOME/bin:$PATH"
     exit 0
   fi
   write_agy_settings "$AGY_SETTINGS"
   [ -z "$COORD_SUBSCRIPTION" ] || launch_coordinator_account
-  exec "${ARGV[@]}"
+  exec env "PATH=$AI_HOME/bin:$PATH" "${ARGV[@]}"
 }
 
 coordinator_label() {

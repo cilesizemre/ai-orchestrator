@@ -150,27 +150,49 @@ test_ai_agy_exec_line() {
   assert_eq "agy --model gemini-4-neon-high --mode auto --settings $settings -i hi" "$(paste -sd ' ' - <<<"$args")" "argv"
   if grep -qx -- '--effort' <<<"$args"; then fail "--effort for agy"; fi
   assert_eq "$HOME/.local/state/ai-impl/agy-coordinator-settings.json" "$settings" "settings path"
+  assert_eq "$REPO/bin:$PATH" "$(dry_env PATH)" "tool PATH"
   assert_eq "write $settings {\"permissions\":{\"allow\":[\"command(impl)\"]}}" "$(head -n 1 "$TEST_TMP/out")" "settings preview"
   assert_no_file "$settings"
   assert_eq "" "$(find "$TMPDIR" -name 'ai-agy-settings-*')" "no per-launch file in TMPDIR"
 }
 
-test_ai_agy_launch_writes_settings() {
-  local settings="$HOME/.local/state/ai-impl/agy-coordinator-settings.json"
+fake_agy() {
   mkdir -p "$TEST_TMP/bin"
   cat >"$TEST_TMP/bin/agy" <<'SH'
 #!/bin/bash
 printf '%s\n' "$@" >"$TEST_TMP/agy.args"
+printf '%s\n' "$PATH" >"$TEST_TMP/agy.path"
 SH
   chmod +x "$TEST_TMP/bin/agy"
+}
+
+test_ai_agy_launch_writes_settings() {
+  local settings="$HOME/.local/state/ai-impl/agy-coordinator-settings.json"
+  fake_agy
   PATH="$TEST_TMP/bin:$PATH" "$REPO/bin/ai" --coordinator agy --implementor deepseek -- -i hi >/dev/null
   assert_eq "--model gemini-4-neon-high --mode auto --settings $settings -i hi" "$(paste -sd ' ' - <"$TEST_TMP/agy.args")" "argv"
+  assert_eq "$REPO/bin:$TEST_TMP/bin:$PATH" "$(cat "$TEST_TMP/agy.path")" "tool PATH"
   assert_file "$settings"
   assert_eq '{"permissions":{"allow":["command(impl)"]}}' "$(jq -c . "$settings")" "settings content"
   if jq -e '.toolPermission == "always-proceed"' "$settings" >/dev/null; then fail "always-proceed in settings"; fi
   printf 'stale\n' >"$settings"
   PATH="$TEST_TMP/bin:$PATH" "$REPO/bin/ai" --coordinator agy --implementor deepseek >/dev/null
   assert_eq '{"permissions":{"allow":["command(impl)"]}}' "$(jq -c . "$settings")" "settings rewritten"
+}
+
+test_ai_agy_settings_follow_state_root() {
+  local settings="$TEST_TMP/custom-state/agy-coordinator-settings.json"
+  AI_ORCHESTRATOR_STATE_ROOT="$TEST_TMP/custom-state"
+  export AI_ORCHESTRATOR_STATE_ROOT
+  ai_dry --coordinator agy --implementor deepseek
+  assert_eq "write $settings {\"permissions\":{\"allow\":[\"command(impl)\"]}}" "$(head -n 1 "$TEST_TMP/out")" "settings preview"
+  grep -qxF "arg $settings" "$TEST_TMP/out" || fail "settings arg: $(cat "$TEST_TMP/out")"
+  assert_no_file "$settings"
+  fake_agy
+  PATH="$TEST_TMP/bin:$PATH" "$REPO/bin/ai" --coordinator agy --implementor deepseek >/dev/null
+  assert_eq "--model gemini-4-neon-high --mode auto --settings $settings" "$(paste -sd ' ' - <"$TEST_TMP/agy.args")" "argv"
+  assert_eq '{"permissions":{"allow":["command(impl)"]}}' "$(jq -c . "$settings")" "settings content"
+  assert_no_file "$HOME/.local/state/ai-impl/agy-coordinator-settings.json"
 }
 
 test_ai_dry_run_common_exports_and_no_files() {
@@ -573,8 +595,8 @@ test_ai_dry_run_json() {
       and .command[-2:] == ["fix", "tests"]' "$TEST_TMP/out" >/dev/null || fail "$c json: $(cat "$TEST_TMP/out")"
   done
   AI_DRY_RUN=1 ai_flag_dry --json --coordinator agy --implementor deepseek
-  jq -e --arg home "$HOME" '
-    .command[0] == "agy" and .sync == null
+  jq -e --arg home "$HOME" --arg bin "$REPO/bin" '
+    .command[0] == "agy" and .sync == null and (.exports.PATH | startswith("\($bin):"))
     and .files == [{path: "\($home)/.local/state/ai-impl/agy-coordinator-settings.json", content: {permissions: {allow: ["command(impl)"]}}}]' \
     "$TEST_TMP/out" >/dev/null || fail "agy json: $(cat "$TEST_TMP/out")"
   ai_flag_dry --dry-run --json --coordinator codex --implementor codex

@@ -34,8 +34,8 @@ def child_env(account):
         for key in CODEX_MANAGED_ENV:
             env.pop(key, None)
         env['CODEX_HOME'] = os.path.expanduser(env.get('CODEX_HOME', '~/.codex'))
-        bin_dir = str(Path(__file__).resolve().parent.parent / 'bin')
-        env['PATH'] = bin_dir + os.pathsep + env.get('PATH', os.defpath)
+    bin_dir = str(Path(__file__).resolve().parent.parent / 'bin')
+    env['PATH'] = bin_dir + os.pathsep + env.get('PATH', os.defpath)
     return env
 
 

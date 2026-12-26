@@ -93,6 +93,7 @@ with open(os.environ['ACCOUNT_AI_LAUNCH'], 'w') as launch:
         'routes': os.environ.get('AI_IMPL_ROUTES_JSON'),
         'chain': os.environ.get('AI_IMPL_CHAIN'),
         'limits': os.environ.get('AI_IMPL_LIMITS'),
+        'path': os.environ.get('PATH'),
     }, launch)
 PY
   chmod +x "$TEST_TMP/tools/provider"
@@ -259,7 +260,7 @@ test_account_ai_uses_custom_agy_coordinator_profile_with_current_login() {
   account_ai_no_disclosure
   jq -e --slurpfile dry "$TEST_TMP/dry.json" '
     .coordinatorAccount == "agy-work" and .workToken == "agy-fixture-private" and .preLaunchRan
-    and .argv == $dry[0].command[1:] and (.hasClaudeCredential | not)
+    and .argv == $dry[0].command[1:] and (.hasClaudeCredential | not) and .path == $dry[0].exports.PATH
   ' "$ACCOUNT_AI_LAUNCH" >/dev/null || fail "custom Agy profile lost its environment, pre-launch or managed CLI args"
   assert_eq 'agy-work|agy-fixture-private' "$(cat "$ACCOUNT_AI_PRELAUNCH")" "pre-launch account and env"
   assert_file "$settings"
