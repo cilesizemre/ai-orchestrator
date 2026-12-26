@@ -375,3 +375,14 @@ test_other_subscription_accounts_agy_runs_prelaunch_and_passes_account_env() {
   account_no_secret "$TEST_TMP/out" "$TEST_TMP/err" "$stage"
   account_fallback agy@agy agy@agy:flash:low opencode
 }
+
+test_other_subscription_accounts_usage_named_target_requires_account_aware_chain() {
+  local rc=0
+  impl_env
+  cp "$REPO/adapters/codex.sh" "$IMPL_ADAPTER_DIR/codex.sh"
+  unset AI_IMPL_ROUTES_JSON
+  "$IMPL" usage codex@work >"$TEST_TMP/out" 2>"$TEST_TMP/err" || rc=$?
+  assert_eq 8 "$rc" "$(cat "$TEST_TMP/out" "$TEST_TMP/err")"
+  grep -qF 'named usage target requires an account-aware session chain' "$TEST_TMP/err" ||
+    fail "unclear error: $(cat "$TEST_TMP/out" "$TEST_TMP/err")"
+}

@@ -225,6 +225,10 @@ load_implementer_routes() {
   done <<< "$entries"
 }
 
+reject_named_target_without_routes() {
+  case $1 in *@*) die 8 "named $2 requires an account-aware session chain" ;; esac
+}
+
 parse_pick_syntax() {
   local pick=$1 target m e
   IFS=: read -r target m e <<< "$pick"
@@ -235,7 +239,7 @@ parse_pick_syntax() {
     subscription_route_parse "$target" || die 2 "bad --pick target (use BACKEND[@ACCOUNT]:MODEL:EFFORT)"
     BACKEND=$ROUTE_BACKEND
   else
-    case $target in *@*) die 8 "named --pick requires an account-aware session chain" ;; esac
+    reject_named_target_without_routes "$target" --pick
     [ "$target" != claude ] || die 2 "Claude implementer is unavailable in this release"
     valid_backend "$target" || die 2 "bad --pick backend in $pick (use BACKEND:MODEL:EFFORT)"
     BACKEND=$target
@@ -3414,6 +3418,7 @@ cmd_usage() {
     if [ -n "$targets" ]; then usage_routes "$targets"; fi
   fi
   if [ $# = 1 ]; then
+    reject_named_target_without_routes "$1" "usage target"
     backends=$1
   else
     backends=$(printf '%s' "${AI_IMPL_CHAIN:-}" | tr -d '[:space:]' | tr ',' ' ')
