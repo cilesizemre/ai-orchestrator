@@ -126,6 +126,7 @@ ai - start a coordinator session with an implementer chain
 Usage:
   ai [--profile NAME] [--coordinator C] [--implementor LIST] [options] [--dry-run [--json]] [-- ARGS...]
   ai [--profile NAME] [--coordinator C] [--implementor LIST] [options] --check
+  ai roots [list | add DIR | remove DIR]
   ai --list-profiles --json  list named profiles
   ai | ai -h | ai --help     show this help
 
@@ -1125,7 +1126,26 @@ launch_codex() {
   exec "${CODEX_ENV[@]}" "${ARGV[@]}"
 }
 
+run_roots() {
+  [ -z "${AI_COORDINATOR:-}" ] || die 2 "ai roots cannot run inside a coordinator session"
+  if [ "${1:-}" = -h ] || [ "${1:-}" = --help ]; then
+    cat <<'EOF'
+Usage:
+  ai roots [list]
+  ai roots add <dir>
+  ai roots remove <dir>
+EOF
+    return 0
+  fi
+  exec python3 -I -B "$AI_HOME/lib/roots.py" "$@"
+}
+
 main() {
+  if [ "${1:-}" = roots ]; then
+    shift
+    run_roots "$@"
+    return
+  fi
   if [ "${1:-}" = --list-profiles ]; then
     [ "$#" -eq 2 ] && [ "$2" = --json ] || usage_error "use ai --list-profiles --json by itself"
     list_profiles

@@ -61,7 +61,7 @@ Select accounts in **Settings → Subscriptions**. An account's pre-launch comma
 
 ## CLI quick start
 
-Add `~/.local/bin` to `PATH`. The desktop app manages the workspace allowlist when you add a repository. For CLI-only setup, put one absolute trusted path per line in `~/.config/deepseek-impl/roots` or specify a different file with `AI_ORCHESTRATOR_ROOTS_FILE`.
+Add `~/.local/bin` to `PATH`. The desktop app manages the workspace allowlist when you add a repository. For CLI-only setup, add trusted project folders with `ai roots add ~/Projects` (or set `AI_ORCHESTRATOR_ROOTS_FILE` to use another file).
 
 In an allowed Git repository with an initial commit, check readiness or preview the team first. The third command starts a real session.
 

@@ -179,7 +179,7 @@ git_common_dir() {
 
 check_allowed() {
   local line root
-  [ -f "$ROOTS_FILE" ] || die 3 "allowlist missing: $ROOTS_FILE ($PROG only runs in personal project folders listed there)"
+  [ -f "$ROOTS_FILE" ] || die 3 "allowlist missing: $ROOTS_FILE (run: ai roots add <dir>)"
   while IFS= read -r line || [ -n "$line" ]; do
     line=${line%$'\r'}
     line="${line#"${line%%[![:space:]]*}"}"
@@ -195,7 +195,7 @@ check_allowed() {
     if [ "$REPO" = "$root" ]; then ALLOWED_BY=$root; return 0; fi
     case $REPO in "$root"/*) ALLOWED_BY=$root; return 0 ;; esac
   done < "$ROOTS_FILE"
-  die 3 "repo not allowed: $REPO is not under any root in $ROOTS_FILE"
+  die 3 "repo not allowed: $REPO is not under any root in $ROOTS_FILE (run: ai roots add $REPO)"
 }
 
 has_commit() {
