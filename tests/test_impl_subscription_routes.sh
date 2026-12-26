@@ -84,7 +84,10 @@ ir_reject() {
 }
 
 test_impl_subscription_routes_capability_requires_no_repo() {
-  assert_eq '{"schema":1,"implementerRoutes":1}' "$("$REPO/bin/impl" capabilities --json)"
+  local out
+  out=$("$REPO/bin/impl" capabilities --json)
+  jq -e '.schema == 1 and .implementerRoutes == 1 and (.version | type == "string" and length > 0) and (.commit == null or (.commit | type == "string" and length > 0))' <<< "$out" >/dev/null ||
+    fail "unexpected capabilities: $out"
 }
 
 test_impl_subscription_routes_dry_run_uses_account_caps_and_model_aliases() {

@@ -22,6 +22,7 @@ ai_home() {
 
 AI_HOME=$(ai_home "${BASH_SOURCE[0]}")
 APP_DIR="$AI_HOME/app"
+. "$AI_HOME/lib/version.sh"
 INSTALLED_APP="$HOME/Applications/ai-orchestrator.app"
 
 usage() {
@@ -29,10 +30,11 @@ usage() {
 ai-orchestrator - open the ai-orchestrator desktop app
 
 Usage:
-  ai-orchestrator [--browser] [-h|--help]
+  ai-orchestrator [--browser] [--version] [-h|--help]
 
 Options:
   --browser    Start the server and open the UI in the default browser.
+  --version    Show version.
   -h, --help   Show this help.
 EOF
 }
@@ -123,6 +125,11 @@ while [ $# -gt 0 ]; do
     --browser)
       BROWSER=1
       shift
+      ;;
+    --version)
+      [ "$BROWSER" = 0 ] && [ "$#" -eq 1 ] || usage_error "--version cannot be combined with other options"
+      print_orchestrator_version "$PROG" "$AI_HOME"
+      exit 0
       ;;
     -h|--help)
       usage

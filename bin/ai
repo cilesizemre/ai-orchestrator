@@ -58,6 +58,7 @@ AGY_SETTINGS="${AI_ORCHESTRATOR_STATE_ROOT:-$HOME/.local/state/ai-impl}/agy-coor
 . "$AI_HOME/lib/routes.sh"
 # shellcheck source=/dev/null
 . "$AI_HOME/lib/subscription-routes.sh"
+. "$AI_HOME/lib/version.sh"
 
 die() { local code=$1; shift; printf '%s: %s\n' "$PROG" "$*" >&2; exit "$code"; }
 
@@ -128,6 +129,7 @@ Usage:
   ai [--profile NAME] [--coordinator C] [--implementor LIST] [options] --check
   ai roots [list | add DIR | remove DIR]
   ai --list-profiles --json  list named profiles
+  ai --version               show version
   ai | ai -h | ai --help     show this help
 
 Options:
@@ -1141,6 +1143,11 @@ EOF
 }
 
 main() {
+  if [ "${1:-}" = --version ]; then
+    [ "$#" -eq 1 ] || usage_error "use ai --version by itself"
+    print_orchestrator_version "$PROG" "$AI_HOME"
+    return 0
+  fi
   if [ "${1:-}" = roots ]; then
     shift
     run_roots "$@"

@@ -23,6 +23,7 @@ SWITCH_NOTE_REST="Check the saved stage patch and the current branch and working
 . "$IMPL_HOME/lib/summary.sh"
 # shellcheck source=/dev/null
 . "$IMPL_HOME/lib/plan.sh"
+. "$IMPL_HOME/lib/version.sh"
 
 PICKS=()
 PICK_START=0
@@ -121,6 +122,7 @@ Usage:
   impl usage [BACKEND] [--repo DIR [--include-worktrees] | --all] [--since YYYY-MM-DD] [--json]
   impl plan set [--] <title> [<title> ...] | done [--] <id> [<id> ...] | show
   impl mode-text [--hook]
+  impl --version
 
 Runs one implementation round in a headless implementer child.
 Picks are tried in order. A pick that is not ready or out of quota is skipped;
@@ -3458,7 +3460,17 @@ main() {
     check) shift; cmd_check "$@" ;;
     capabilities)
       [ "$#" = 2 ] && [ "$2" = --json ] || die 2 "usage: impl capabilities --json"
-      printf '%s\n' '{"schema":1,"implementerRoutes":1}'
+      need_jq
+      local ver commit
+      ver=$(orchestrator_version_number "$IMPL_HOME")
+      commit=$(orchestrator_git_commit "$IMPL_HOME")
+      jq -n -c --arg v "$ver" --arg c "$commit" \
+        '{schema: 1, implementerRoutes: 1, version: $v, commit: (if $c == "" then null else $c end)}'
+      ;;
+    --version)
+      [ "$#" = 1 ] || die 2 "usage: impl --version"
+      print_orchestrator_version "$PROG" "$IMPL_HOME"
+      exit 0
       ;;
     usage) shift; cmd_usage "$@" ;;
     plan) shift; cmd_plan "$@" ;;
