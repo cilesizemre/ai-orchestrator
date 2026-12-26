@@ -280,3 +280,47 @@ test_account_ai_rejects_subscription_overrides_of_managed_environment() {
     cat "$TEST_TMP/changed.json" >"$file"
   done
 }
+
+test_account_ai_check_does_not_run_prelaunch() {
+  account_ai_setup
+  local repo="$TEST_TMP/repo" roots="$TEST_TMP/roots" state="$TEST_TMP/state" rc=0
+  make_repo "$repo"
+  printf '%s\n' "$TEST_TMP" >"$roots"
+  mkdir -p "$HOME/.work-config"
+  printf '{}\n' >"$HOME/.work-config/settings.json"
+  jq '(.subscriptions[] | select(.id == "work")).keychainService = "deepseek-work-key"' \
+    "$AI_ORCHESTRATOR_DATA_DIR/settings.json" >"$TEST_TMP/work-settings.json"
+  cat "$TEST_TMP/work-settings.json" >"$AI_ORCHESTRATOR_DATA_DIR/settings.json"
+  printf '#!/bin/bash\nfor a in "$@"; do [ "$a" = -w ] && { echo fake-ds-key; exit 0; }; done\nexit 0\n' >"$TEST_TMP/tools/security"
+  printf '#!/bin/bash\necho 1.0.0\n' >"$TEST_TMP/tools/claude"
+  chmod +x "$TEST_TMP/tools/security" "$TEST_TMP/tools/claude"
+  (cd "$repo" && AI_ORCHESTRATOR_ROOTS_FILE="$roots" AI_ORCHESTRATOR_STATE_ROOT="$state" \
+    account_ai --coordinator codex --coordinator-subscription codex-work --implementor deepseek@work --check) || rc=$?
+  account_ai_no_disclosure
+  assert_no_file "$ACCOUNT_AI_PRELAUNCH"
+  assert_no_file "$ACCOUNT_AI_LAUNCH"
+  assert_eq 0 "$rc" "check exit: $(cat "$TEST_TMP/out") $(cat "$TEST_TMP/err")"
+  grep -qF '== coordinator: codex@codex-work ==' "$TEST_TMP/out" || fail "missing coordinator heading: $(cat "$TEST_TMP/out")"
+  grep -qF 'auth: ok' "$TEST_TMP/out" || fail "missing auth ok: $(cat "$TEST_TMP/out")"
+  grep -qF 'pre-launch: configured; check and dry runs do not run it' "$TEST_TMP/out" || fail "missing impl pre-launch note: $(cat "$TEST_TMP/out")"
+
+  rm -f "$TEST_TMP/tools/agy"
+  cat >"$TEST_TMP/tools/agy" <<'SH'
+#!/bin/bash
+if [ "${1:-}" = -p ] && [ "${2:-}" = /usage ]; then
+  printf '{"status":"SUCCESS"}\n'
+  exit 0
+fi
+printf '%s\n' "$@" >"$ACCOUNT_AI_LAUNCH"
+exit 1
+SH
+  chmod +x "$TEST_TMP/tools/agy"
+  (cd "$repo" && AI_ORCHESTRATOR_ROOTS_FILE="$roots" AI_ORCHESTRATOR_STATE_ROOT="$state" \
+    account_ai --coordinator agy --coordinator-subscription agy-work --implementor deepseek@work --check) || rc=$?
+  account_ai_no_disclosure
+  assert_no_file "$ACCOUNT_AI_PRELAUNCH"
+  assert_no_file "$ACCOUNT_AI_LAUNCH"
+  assert_eq 0 "$rc" "agy check exit: $(cat "$TEST_TMP/out") $(cat "$TEST_TMP/err")"
+  grep -qF '== coordinator: agy@agy-work ==' "$TEST_TMP/out" || fail "missing agy heading: $(cat "$TEST_TMP/out")"
+  grep -qF 'pre-launch: configured; check does not run it' "$TEST_TMP/out" || fail "missing coord pre-launch note: $(cat "$TEST_TMP/out")"
+}

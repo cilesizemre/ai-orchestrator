@@ -63,9 +63,10 @@ Select accounts in **Settings → Subscriptions**. An account's pre-launch comma
 
 Add `~/.local/bin` to `PATH`. The desktop app manages the workspace allowlist when you add a repository. For CLI-only setup, put one absolute trusted path per line in `~/.config/deepseek-impl/roots` or specify a different file with `AI_ORCHESTRATOR_ROOTS_FILE`.
 
-In an allowed Git repository with an initial commit, preview the team first. The second command starts a real session.
+In an allowed Git repository with an initial commit, check readiness or preview the team first. The third command starts a real session.
 
 ```sh
+ai --coordinator codex --implementer codex:high --check
 ai --coordinator codex --implementer codex:high --dry-run
 ai --coordinator codex --implementer codex:high
 ```

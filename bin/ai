@@ -20,6 +20,7 @@ ARGS=()
 ARGV=()
 DRY_RUN=0
 DRY_JSON=0
+CHECK_MODE=0
 PLAN_UNSET=()
 PLAN_FILE=""
 PLAN_FILE_CONTENT=""
@@ -124,6 +125,7 @@ ai - start a coordinator session with an implementer chain
 
 Usage:
   ai [--profile NAME] [--coordinator C] [--implementor LIST] [options] [--dry-run [--json]] [-- ARGS...]
+  ai [--profile NAME] [--coordinator C] [--implementor LIST] [options] --check
   ai --list-profiles --json  list named profiles
   ai | ai -h | ai --help     show this help
 
@@ -146,6 +148,7 @@ $effort_lines
 $mode_lines
   --profile              Use a named profile from the profiles file.
   --dry-run              Print the environment and the command, do not run or write files.
+  --check                Check the coordinator, repo, allowlist and implementers without launching.
   --json                 With --dry-run: print the same plan as one JSON object.
   --                     The rest goes to the coordinator CLI.
                          Only prompt words, session resume and a few safe flags pass.
@@ -231,6 +234,7 @@ parse_args() {
         set_option "${1%%=*}" "${1#*=}"
         shift ;;
       --dry-run) DRY_RUN=1; shift ;;
+      --check) CHECK_MODE=1; shift ;;
       --json) DRY_JSON=1; shift ;;
       -h|--help) usage; exit 0 ;;
       --) shift; break ;;
@@ -240,6 +244,11 @@ parse_args() {
   done
   ARGS=("$@")
   if [ "${AI_DRY_RUN:-}" = 1 ]; then DRY_RUN=1; fi
+  if [ "$CHECK_MODE" = 1 ]; then
+    [ "$DRY_RUN" = 0 ] || usage_error "--check cannot be used with --dry-run"
+    [ "$DRY_JSON" = 0 ] || usage_error "--check cannot be used with --json"
+    [ ${#ARGS[@]} -eq 0 ] || usage_error "--check takes no arguments after --"
+  fi
   [ "$DRY_JSON" = 0 ] || [ "$DRY_RUN" = 1 ] || usage_error "--json needs --dry-run"
 }
 
@@ -813,6 +822,117 @@ warn_missing_cli() {
   command -v "$1" >/dev/null 2>&1 || warn_plan "$1 CLI not found on PATH (the launch would fail)"
 }
 
+repo_root_allowed() {
+  local repo=$1 roots_file=$2 line root
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=${line%$'\r'}
+    line="${line#"${line%%[![:space:]]*}"}"
+    line="${line%"${line##*[![:space:]]}"}"
+    case $line in ''|'#'*) continue ;; esac
+    # shellcheck disable=SC2088
+    case $line in '~'|'~/'*) line="$HOME${line:1}" ;; esac
+    while [ "${#line}" -gt 1 ] && [ "${line%/}" != "$line" ]; do line=${line%/}; done
+    case $line in /*) ;; *) continue ;; esac
+    [ "$line" != / ] || continue
+    root=$line
+    if [ -d "$line" ]; then root=$(cd "$line" && pwd -P) || continue; fi
+    if [ "$repo" = "$root" ]; then return 0; fi
+    case $repo in "$root"/*) return 0 ;; esac
+  done < "$roots_file"
+  return 1
+}
+
+repo_launch_warnings() {
+  local top="" repo="" roots_file=${AI_ORCHESTRATOR_ROOTS_FILE:-$HOME/.config/deepseek-impl/roots}
+  if ! command -v git >/dev/null 2>&1 || ! top=$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null); then
+    warn_plan "not inside a git repository: $PWD (impl would exit 3)"
+    return 0
+  fi
+  repo=$(canonical_dir "$top") || {
+    warn_plan "cannot resolve repo path: $top (impl would exit 3)"
+    return 0
+  }
+  if [ ! -f "$roots_file" ]; then
+    warn_plan "allowlist missing: $roots_file (impl would exit 3)"
+  elif ! repo_root_allowed "$repo" "$roots_file"; then
+    warn_plan "repo not allowed: $repo is not under any root in $roots_file (impl would exit 3)"
+  fi
+  if ! git -C "$repo" rev-parse --verify -q 'HEAD^{commit}' >/dev/null 2>&1; then
+    warn_plan "repo has no commits; make an initial commit first (impl would exit 2)"
+  fi
+}
+
+worst_check_code() {
+  local a=$1 b=$2
+  if [ "$a" = 1 ] || [ "$b" = 1 ]; then echo 1
+  elif [ "$a" = 3 ] || [ "$b" = 3 ]; then echo 3
+  elif [ "$a" = 4 ] || [ "$b" = 4 ]; then echo 4
+  elif [ "$a" = 2 ] || [ "$b" = 2 ]; then echo 2
+  else echo 0; fi
+}
+
+agy_logged_in() {
+  local out err rc=0
+  err=$(mktemp "${TMPDIR:-/tmp}/ai-agy-usage.XXXXXX") || { echo unknown; return 0; }
+  out=$(cd "$HOME" && env "PATH=$AI_HOME/bin:$PATH" "$1" -p /usage --output-format json --print-timeout 15s </dev/null 2>"$err") || rc=$?
+  if grep -qi 'authentication required' <<< "$out"$'\n'"$(cat "$err" 2>/dev/null || true)"; then
+    rm -f "$err"
+    echo missing
+    return 0
+  fi
+  rm -f "$err"
+  if [ "$rc" = 0 ] && [ "$(jq -r 'if type == "object" then .status else empty end' <<< "$out" 2>/dev/null)" = SUCCESS ]; then
+    echo ok
+  else
+    echo unknown
+  fi
+}
+
+check_coordinator_cli() {
+  local binary rc=0
+  if [ "$COORDINATOR" = codex ]; then binary=${CODEX_BIN:-codex}; else binary=agy; fi
+  if [ -n "$COORD_SUBSCRIPTION" ]; then
+    python3 -I -B "$AI_HOME/lib/subscription_launch.py" --check "$COORDINATOR" "$COORD_SUBSCRIPTION" "$COORD_MODEL" "$binary" || rc=$?
+    return "$rc"
+  fi
+  if ! command -v "$binary" >/dev/null 2>&1; then
+    echo "$COORDINATOR: missing ($binary)"
+    echo "readiness: not ready (exit 2)"
+    return 2
+  fi
+  echo "$COORDINATOR: $(command -v "$binary")"
+  if [ "$COORDINATOR" = codex ]; then
+    CODEX_ENV=( env -u OPENAI_API_KEY -u CODEX_API_KEY -u OPENAI_BASE_URL -u OPENAI_ORG_ID -u OPENAI_PROJECT_ID -u CODEX_CONFIG -u MODEL_PROVIDER -u DEFAULT_AUTH_REQUEST "PATH=$AI_HOME/bin:$PATH" )
+    if [ ! -d "${CODEX_HOME:-$HOME/.codex}" ] || ! codex_logged_in "$binary"; then
+      echo "auth: missing (run codex login and choose ChatGPT)"
+      echo "readiness: not ready: credentials missing (exit 4)"
+      return 4
+    fi
+    echo "auth: ok"
+  else
+    case $(agy_logged_in "$binary") in
+      ok) echo "auth: ok" ;;
+      missing)
+        echo "auth: missing (run agy once interactively)"
+        echo "readiness: not ready: credentials missing (exit 4)"
+        return 4
+        ;;
+      *) echo "auth: unknown (cannot read agy /usage; auth not confirmed)" ;;
+    esac
+  fi
+  echo "readiness: ready"
+  return 0
+}
+
+run_ai_check() {
+  local coord_rc=0 impl_rc=0
+  echo "== coordinator: $COORDINATOR${COORD_SUBSCRIPTION:+@$COORD_SUBSCRIPTION} =="
+  check_coordinator_cli || coord_rc=$?
+  echo
+  "$IMPL_BIN" check --repo "$PWD" || impl_rc=$?
+  exit "$(worst_check_code "$coord_rc" "$impl_rc")"
+}
+
 launch_coordinator_account() {
   exec python3 -I -B "$AI_HOME/lib/subscription_launch.py" "$COORDINATOR" "$COORD_SUBSCRIPTION" "$COORD_MODEL" "${ARGV[@]}"
 }
@@ -839,6 +959,7 @@ launch_agy() {
   ARGV+=( --settings "$AGY_SETTINGS" ${ARGS[@]+"${ARGS[@]}"} )
   if dry_run; then
     warn_missing_cli agy
+    repo_launch_warnings
     PLAN_FILE=$AGY_SETTINGS PLAN_FILE_CONTENT=$(agy_settings_json | jq -c .)
     if [ "$DRY_JSON" = 1 ]; then print_plan_json "PATH=$AI_HOME/bin:$PATH"; exit 0; fi
     printf 'write %q %s\n' "$PLAN_FILE" "$PLAN_FILE_CONTENT"
@@ -991,6 +1112,7 @@ launch_codex() {
     else
       codex_launch_warnings "$binary"
     fi
+    repo_launch_warnings
     PLAN_UNSET=( "${secret_keys[@]}" )
     if [ "$DRY_JSON" = 1 ]; then print_plan_json "PATH=$AI_HOME/bin:$PATH"; exit 0; fi
     printf 'unset %s\n' "${PLAN_UNSET[*]}"
@@ -1036,6 +1158,7 @@ main() {
     EXPORTS+=( AI_IMPL_ROUTES_JSON )
   fi
   export "${EXPORTS[@]}"
+  if [ "$CHECK_MODE" = 1 ]; then run_ai_check; fi
   dry_run || profile_notice
   case $COORDINATOR in
     agy) launch_agy ;;

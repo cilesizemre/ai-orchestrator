@@ -619,15 +619,81 @@ test_ai_json_needs_dry_run() {
 }
 
 test_ai_dry_run_warns_what_the_launch_would_refuse() {
-  local rc=0 tools="$TEST_TMP/tools"
+  local rc=0 tools="$TEST_TMP/tools" repo="$TEST_TMP/repo" roots="$TEST_TMP/roots"
   mkdir -p "$tools" "$TEST_TMP/bin"
   ln -s "$(command -v jq)" "$tools/jq"
+  ln -s "$(command -v git)" "$tools/git"
   rc=0
   PATH="$tools:/usr/bin:/bin" ai_dry --coordinator agy --implementor opencode || rc=$?
   assert_eq 0 "$rc" "agy exit"
-  assert_eq "warning: agy CLI not found on PATH (the launch would fail)" "$(grep '^warning: ' "$TEST_TMP/out")" "agy warning"
+  grep -qxF "warning: agy CLI not found on PATH (the launch would fail)" "$TEST_TMP/out" || fail "agy warning: $(cat "$TEST_TMP/out")"
+  grep -qxF "warning: not inside a git repository: $PWD (impl would exit 3)" "$TEST_TMP/out" || fail "git warning: $(cat "$TEST_TMP/out")"
+
+  mkdir -p "$repo"
+  git -C "$repo" init -b main >/dev/null 2>&1
   printf '#!/bin/bash\nexit 0\n' >"$TEST_TMP/bin/agy"
   chmod +x "$TEST_TMP/bin/agy"
-  PATH="$TEST_TMP/bin:$tools:/usr/bin:/bin" ai_dry --coordinator agy --implementor opencode
-  if grep -q '^warning: ' "$TEST_TMP/out"; then fail "agy warning with agy present: $(cat "$TEST_TMP/out")"; fi
+  (cd "$repo" && AI_ORCHESTRATOR_ROOTS_FILE="$roots" PATH="$TEST_TMP/bin:$tools:/usr/bin:/bin" ai_dry --coordinator agy --implementor opencode)
+  grep -qxF "warning: allowlist missing: $roots (impl would exit 3)" "$TEST_TMP/out" || fail "allowlist warning: $(cat "$TEST_TMP/out")"
+  grep -qxF "warning: repo has no commits; make an initial commit first (impl would exit 2)" "$TEST_TMP/out" || fail "commit warning: $(cat "$TEST_TMP/out")"
+
+  printf '%s\n' "$TEST_TMP/other" >"$roots"
+  (cd "$repo" && AI_ORCHESTRATOR_ROOTS_FILE="$roots" PATH="$TEST_TMP/bin:$tools:/usr/bin:/bin" ai_dry --coordinator agy --implementor opencode)
+  grep -qxF "warning: repo not allowed: $repo is not under any root in $roots (impl would exit 3)" "$TEST_TMP/out" || fail "not allowed warning: $(cat "$TEST_TMP/out")"
+
+  make_repo "$repo"
+  printf '%s\n' "$TEST_TMP" >"$roots"
+  (cd "$repo" && AI_ORCHESTRATOR_ROOTS_FILE="$roots" PATH="$TEST_TMP/bin:$tools:/usr/bin:/bin" ai_dry --coordinator agy --implementor opencode)
+  if grep -q '^warning: ' "$TEST_TMP/out"; then fail "unexpected warning in allowed repo: $(cat "$TEST_TMP/out")"; fi
+}
+
+test_ai_check_reports_ready_and_failure_codes() {
+  local rc=0 repo="$TEST_TMP/repo" roots="$TEST_TMP/roots" state="$TEST_TMP/state"
+  mkdir -p "$TEST_TMP/bin" "$HOME/.codex" "$HOME/.claude-deepseek"
+  make_repo "$repo"
+  printf '{}\n' >"$HOME/.claude-deepseek/settings.json"
+  cat >"$TEST_TMP/bin/codex" <<'SH'
+#!/bin/bash
+if [ "${1:-}" = login ]; then
+  if [ -f "$HOME/.codex/logged-out" ]; then echo 'Not logged in'; exit 1; fi
+  echo 'Logged in using ChatGPT'
+  exit 0
+fi
+exit 0
+SH
+  cat >"$TEST_TMP/bin/security" <<'SH'
+#!/bin/bash
+for a in "$@"; do [ "$a" = -w ] && { echo fake-ds-key; exit 0; }; done
+exit 0
+SH
+  cat >"$TEST_TMP/bin/claude" <<'SH'
+#!/bin/bash
+echo 1.0.0
+SH
+  chmod +x "$TEST_TMP/bin/codex" "$TEST_TMP/bin/security" "$TEST_TMP/bin/claude"
+
+  rc=0
+  (cd "$repo" && AI_ORCHESTRATOR_ROOTS_FILE="$roots" AI_ORCHESTRATOR_STATE_ROOT="$state" PATH="$TEST_TMP/bin:$PATH" \
+    "$REPO/bin/ai" --coordinator codex --implementor deepseek --check >"$TEST_TMP/out" 2>"$TEST_TMP/err") || rc=$?
+  assert_eq 3 "$rc" "missing allowlist exit: $(cat "$TEST_TMP/out") $(cat "$TEST_TMP/err")"
+
+  printf '%s\n' "$TEST_TMP" >"$roots"
+  rc=0
+  (cd "$repo" && AI_ORCHESTRATOR_ROOTS_FILE="$roots" AI_ORCHESTRATOR_STATE_ROOT="$state" PATH="$TEST_TMP/bin:$PATH" \
+    "$REPO/bin/ai" --coordinator codex --implementor deepseek --check >"$TEST_TMP/out" 2>"$TEST_TMP/err") || rc=$?
+  assert_eq 0 "$rc" "ready exit: $(cat "$TEST_TMP/out") $(cat "$TEST_TMP/err")"
+  grep -qF '== coordinator: codex ==' "$TEST_TMP/out" || fail "missing coordinator heading"
+  grep -qF 'usable: deepseek' "$TEST_TMP/out" || fail "missing usable line"
+
+  : >"$HOME/.codex/logged-out"
+  rc=0
+  (cd "$repo" && AI_ORCHESTRATOR_ROOTS_FILE="$roots" AI_ORCHESTRATOR_STATE_ROOT="$state" PATH="$TEST_TMP/bin:$PATH" \
+    "$REPO/bin/ai" --coordinator codex --implementor deepseek --check >"$TEST_TMP/out" 2>"$TEST_TMP/err") || rc=$?
+  assert_eq 4 "$rc" "logged out exit"
+  grep -qF 'auth: missing' "$TEST_TMP/out" || fail "missing auth failure line"
+  rm -f "$HOME/.codex/logged-out"
+
+  rc=0
+  "$REPO/bin/ai" --coordinator codex --implementor deepseek --check --dry-run >"$TEST_TMP/out" 2>"$TEST_TMP/err" || rc=$?
+  assert_eq 2 "$rc" "--check with --dry-run"
 }
