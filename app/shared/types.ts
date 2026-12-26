@@ -218,6 +218,16 @@ export interface PermissionRule {
   createdAt: string;
 }
 
+export type ActivePermissionRuleKind = Exclude<PermissionRuleKind, 'other'>;
+
+export function isActivePermissionRule<T extends { kind: PermissionRuleKind }>(rule: T): rule is T & { kind: ActivePermissionRuleKind } {
+  return rule.kind !== 'other';
+}
+
+export function agentOffersAllowAlways(options: ReadonlyArray<{ kind: string }>): boolean {
+  return options.some((option) => option.kind === 'allow_always');
+}
+
 export type Theme = 'dark' | 'light';
 
 export type NotificationWhen = 'unfocused' | 'inactive-session' | 'always';

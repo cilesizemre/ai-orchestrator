@@ -1,17 +1,29 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { PermissionRule, PermissionRuleKind } from '../../shared/types.js';
+import {
+  isActivePermissionRule,
+  type ActivePermissionRuleKind,
+  type PermissionRule,
+  type PermissionRuleKind,
+} from '../../shared/types.js';
 
 export type { PermissionRule, PermissionRuleKind };
+
+export type SavableRule = Omit<PermissionRule, 'id' | 'createdAt' | 'kind'> & { kind: ActivePermissionRuleKind };
+
+export interface ToolCallFiles {
+  rawInputPaths: string[];
+  locationPaths: string[];
+  diffPaths: string[];
+}
 
 export interface PermissionRequestInfo {
   repo: string;
   checkoutPath?: string;
   toolCall?: unknown;
+  earlierFiles?: Partial<ToolCallFiles>;
   kind?: string;
-  title?: string;
   command?: string;
-  filePath?: string;
 }
 
 // Reject chaining, background jobs, pipes, expansion, escapes, redirects and newlines.
@@ -30,6 +42,7 @@ const EXACT_ONLY_COMMANDS = new Set([
   'xargs', 'env', 'sudo', 'doas', 'eval', 'exec', 'ssh', 'source', '.',
   'command', 'builtin', 'nohup', 'nice', 'time', 'timeout', 'caffeinate',
 ]);
+const FILE_PATH_KEYS = ['file_path', 'path', 'TargetFile', 'AbsolutePath', 'filePath', 'move_path'];
 const FIND_ACTION_FLAGS = new Set(['-exec', '-execdir', '-ok', '-okdir', '-delete']);
 const GIT_VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env']);
 export const DEFAULT_PROTECTED_NAMES: readonly string[] = [
@@ -121,42 +134,37 @@ export function extractToolCommand(toolCall: unknown): string | null {
   return null;
 }
 
-export function extractToolFilePath(toolCall: unknown): string | null {
-  if (!isRecord(toolCall)) {
-    return null;
-  }
-  for (const source of [toolCall.rawInput, toolCall.args]) {
-    if (!isRecord(source)) {
-      continue;
-    }
-    for (const key of ['file_path', 'path', 'TargetFile', 'AbsolutePath', 'filePath']) {
-      const candidate = source[key];
-      if (typeof candidate === 'string' && candidate.trim()) {
-        return candidate.trim();
-      }
-    }
-  }
-  if (Array.isArray(toolCall.locations)) {
-    for (const loc of toolCall.locations) {
-      if (isRecord(loc) && typeof loc.path === 'string' && loc.path.trim()) {
-        return loc.path.trim();
-      }
-    }
-  }
-  return null;
+function uniqueNonEmptyPaths(candidates: unknown[]): string[] {
+  const paths = candidates
+    .filter((candidate): candidate is string => typeof candidate === 'string')
+    .map((candidate) => candidate.trim())
+    .filter(Boolean);
+  return [...new Set(paths)];
 }
 
-function extractToolTitle(toolCall: unknown): string {
+function rawInputFilePaths(toolCall: Record<string, unknown>): string[] {
+  return uniqueNonEmptyPaths(
+    [toolCall.rawInput, toolCall.args].filter(isRecord).flatMap((source) => FILE_PATH_KEYS.map((key) => source[key])),
+  );
+}
+
+function listedPaths(entries: unknown, include: (entry: Record<string, unknown>) => boolean): string[] {
+  return Array.isArray(entries) ? uniqueNonEmptyPaths(entries.filter(isRecord).filter(include).map((entry) => entry.path)) : [];
+}
+
+export function reportedToolCallFiles(toolCall: unknown): Partial<ToolCallFiles> {
   if (!isRecord(toolCall)) {
-    return '';
+    return {};
   }
-  if (typeof toolCall.title === 'string' && toolCall.title.trim()) {
-    return toolCall.title.trim();
-  }
-  if (typeof toolCall.name === 'string' && toolCall.name.trim()) {
-    return toolCall.name.trim();
-  }
-  return '';
+  return {
+    ...('rawInput' in toolCall || 'args' in toolCall ? { rawInputPaths: rawInputFilePaths(toolCall) } : {}),
+    ...('locations' in toolCall ? { locationPaths: listedPaths(toolCall.locations, () => true) } : {}),
+    ...('content' in toolCall ? { diffPaths: listedPaths(toolCall.content, (block) => block.type === 'diff') } : {}),
+  };
+}
+
+function mergeToolCallFiles(...reports: Array<Partial<ToolCallFiles> | undefined>): ToolCallFiles {
+  return Object.assign({ rawInputPaths: [], locationPaths: [], diffPaths: [] }, ...reports);
 }
 
 function normalizeKind(rawKind: string | undefined): PermissionRuleKind {
@@ -171,18 +179,15 @@ function normalizeKind(rawKind: string | undefined): PermissionRuleKind {
 
 function resolveRequestDetails(request: PermissionRequestInfo): {
   kind: PermissionRuleKind;
-  title: string;
   command: string | null;
-  filePath: string | null;
+  files: ToolCallFiles;
 } {
   const toolCall = request.toolCall;
   const rawKind = request.kind ?? (isRecord(toolCall) && typeof toolCall.kind === 'string' ? toolCall.kind : undefined);
   const kind = normalizeKind(rawKind);
-  const title = (request.title ?? extractToolTitle(toolCall)).trim();
-  const rawCommand = request.command ?? extractToolCommand(toolCall);
-  const command = rawCommand ?? (kind === 'execute' && title ? title : null);
-  const filePath = request.filePath ?? extractToolFilePath(toolCall);
-  return { kind, title, command, filePath };
+  const command = request.command ?? extractToolCommand(toolCall);
+  const files = mergeToolCallFiles(request.earlierFiles, reportedToolCallFiles(toolCall));
+  return { kind, command, files };
 }
 
 function isInsidePath(targetPath: string, realBase: string): boolean {
@@ -212,6 +217,48 @@ function relativeToCheckout(filePath: string, basePath: string): string | null {
     return null;
   }
   return stripLeadingDotSlash(rel);
+}
+
+function hasUnreportedChange(files: ToolCallFiles): boolean {
+  const changedPaths = new Set([...files.rawInputPaths, ...files.diffPaths]);
+  return files.locationPaths.length > changedPaths.size;
+}
+
+function allFilePaths(files: ToolCallFiles): string[] {
+  return uniqueNonEmptyPaths([...files.rawInputPaths, ...files.locationPaths, ...files.diffPaths]);
+}
+
+function checkoutRelativeEditPaths(
+  files: ToolCallFiles,
+  request: PermissionRequestInfo,
+  options: RuleOptions | undefined,
+): string[] | null {
+  const filePaths = allFilePaths(files);
+  if (filePaths.length === 0 || hasUnreportedChange(files)) {
+    return null;
+  }
+  const rels: string[] = [];
+  for (const filePath of filePaths) {
+    const rel = relativeToCheckout(filePath, requestBasePath(request));
+    if (!rel || isGuardedEditPath(rel, options)) {
+      return null;
+    }
+    rels.push(rel);
+  }
+  return rels;
+}
+
+function editPatternFor(rel: string, options: RuleOptions | undefined): string {
+  const dir = path.posix.dirname(rel);
+  return dir === '.' || dir === '' || isGuardedEditPath(rel, options) ? rel : `${dir}/**`;
+}
+
+function editPatternCovering(rels: string[], options: RuleOptions | undefined): string {
+  const covers = (pattern: string): boolean => {
+    const glob = compileGlob(pattern);
+    return rels.every((rel) => glob.test(rel));
+  };
+  return rels.map((rel) => editPatternFor(rel, options)).find(covers) ?? '';
 }
 
 function compileGlob(pattern: string): RegExp {
@@ -339,38 +386,31 @@ export function ruleFor(request: PermissionRequestInfo, options?: RuleOptions): 
   }
 
   if (details.kind === 'edit') {
-    const rel = details.filePath ? relativeToCheckout(details.filePath, requestBasePath(request)) : null;
-    if (!rel) {
-      return {
-        repo: request.repo,
-        kind: 'edit',
-        pattern: details.filePath ? toPosixPath(details.filePath.trim()) : details.title,
-      };
-    }
-    const dir = path.posix.dirname(rel);
+    const rels = allFilePaths(details.files).map((filePath) => relativeToCheckout(filePath, requestBasePath(request)));
+    const insideRels = rels.filter((rel): rel is string => rel !== null);
     return {
       repo: request.repo,
       kind: 'edit',
-      pattern: dir === '.' || dir === '' || isGuardedEditPath(rel, options) ? rel : `${dir}/**`,
+      pattern: insideRels.length === rels.length ? editPatternCovering(insideRels, options) : '',
     };
   }
 
   return {
     repo: request.repo,
     kind: 'other',
-    pattern: details.title,
+    pattern: '',
   };
 }
 
 export function savableRuleFor(
   request: PermissionRequestInfo,
   options?: RuleOptions,
-): Omit<PermissionRule, 'id' | 'createdAt'> | null {
+): SavableRule | null {
   if (!request.repo) {
     return null;
   }
   const derived = ruleFor(request, options);
-  if (!derived.pattern.trim()) {
+  if (!derived.pattern.trim() || !isActivePermissionRule(derived)) {
     return null;
   }
   if (derived.kind === 'execute') {
@@ -379,12 +419,8 @@ export function savableRuleFor(
       return null;
     }
   }
-  if (derived.kind === 'edit') {
-    const filePath = resolveRequestDetails(request).filePath;
-    const rel = filePath ? relativeToCheckout(filePath, requestBasePath(request)) : null;
-    if (!rel || isGuardedEditPath(rel, options)) {
-      return null;
-    }
+  if (derived.kind === 'edit' && !checkoutRelativeEditPaths(resolveRequestDetails(request).files, request, options)) {
+    return null;
   }
   return derived;
 }
@@ -398,7 +434,7 @@ export function matches(rule: PermissionRule, request: PermissionRequestInfo, op
   }
 
   const details = resolveRequestDetails(request);
-  if (rule.kind !== details.kind) {
+  if (rule.kind !== details.kind || !isActivePermissionRule(rule)) {
     return false;
   }
 
@@ -427,15 +463,13 @@ export function matches(rule: PermissionRule, request: PermissionRequestInfo, op
   }
 
   if (rule.kind === 'edit') {
-    if (!rule.pattern.trim() || !details.filePath) {
+    const rels = checkoutRelativeEditPaths(details.files, request, options);
+    if (!rule.pattern.trim() || !rels) {
       return false;
     }
-    const rel = relativeToCheckout(details.filePath, requestBasePath(request));
-    if (!rel || isGuardedEditPath(rel, options)) {
-      return false;
-    }
-    return compileGlob(rule.pattern).test(rel);
+    const glob = compileGlob(rule.pattern);
+    return rels.every((rel) => glob.test(rel));
   }
 
-  return rule.pattern.length > 0 && rule.pattern === details.title;
+  return false;
 }

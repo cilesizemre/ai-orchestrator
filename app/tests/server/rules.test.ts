@@ -22,6 +22,29 @@ function edit(filePath: string): PermissionRequestInfo {
   return { repo: REPO, checkoutPath: REPO, toolCall: { kind: 'edit', rawInput: { file_path: filePath } } };
 }
 
+function editFiles(paths: string[], extra: Record<string, unknown> = {}): PermissionRequestInfo {
+  return {
+    repo: REPO,
+    checkoutPath: REPO,
+    toolCall: {
+      kind: 'edit',
+      title: 'Edit files',
+      locations: paths.map((filePath) => ({ path: filePath })),
+      content: paths.map((filePath) => ({ type: 'diff', path: filePath, oldText: 'a', newText: 'b' })),
+      ...extra,
+    },
+  };
+}
+
+function codexEdit(locations: string[], diffPaths: string[]): PermissionRequestInfo {
+  return {
+    repo: REPO,
+    checkoutPath: REPO,
+    toolCall: { toolCallId: 'call-1', title: 'Editing files', kind: 'edit', locations: locations.map((filePath) => ({ path: filePath })) },
+    earlierFiles: { diffPaths },
+  };
+}
+
 function makeRule(partial: Omit<PermissionRule, 'id' | 'createdAt'>): PermissionRule {
   return {
     id: 'rule-1',
@@ -280,39 +303,49 @@ describe('permission rules', () => {
     ).toBe(false);
   });
 
-  it('derives and matches other tool kinds by exact title and enforces repo scope', () => {
-    const derived = ruleFor({
-      repo: '/work/repo-a',
+  it('offers no rule for other tool kinds and never matches old title rules', () => {
+    const sandbox: PermissionRequestInfo = {
+      repo: REPO,
+      checkoutPath: REPO,
       toolCall: {
-        kind: 'fetch',
-        title: 'Fetch docs',
+        kind: 'other',
+        title: 'Additional sandbox permissions',
+        rawInput: { permissions: { network: { enabled: true }, fileSystem: { write: ['/Users/me/.ssh'] } }, cwd: REPO },
       },
-    });
-    expect(derived).toEqual({
-      repo: '/work/repo-a',
-      kind: 'other',
-      pattern: 'Fetch docs',
-    });
+    };
+    const fetchDocs: PermissionRequestInfo = { repo: REPO, checkoutPath: REPO, toolCall: { kind: 'fetch', title: 'Fetch docs' } };
+    expect(savableRuleFor(sandbox)).toBeNull();
+    expect(savableRuleFor(fetchDocs)).toBeNull();
+    expect(matches(makeRule({ repo: REPO, kind: 'other', pattern: 'Additional sandbox permissions' }), sandbox)).toBe(false);
+    expect(matches(makeRule({ repo: REPO, kind: 'other', pattern: 'Fetch docs' }), fetchDocs)).toBe(false);
+  });
 
-    const rule = makeRule(derived);
-    expect(
-      matches(rule, {
-        repo: '/work/repo-a',
-        toolCall: { kind: 'fetch', title: 'Fetch docs' },
-      }),
-    ).toBe(true);
-    expect(
-      matches(rule, {
-        repo: '/work/repo-a',
-        toolCall: { kind: 'fetch', title: 'Fetch other' },
-      }),
-    ).toBe(false);
-    expect(
-      matches(rule, {
-        repo: '/work/repo-b',
-        toolCall: { kind: 'fetch', title: 'Fetch docs' },
-      }),
-    ).toBe(false);
+  it('enforces repo scope', () => {
+    const rule = makeRule({ repo: '/work/repo-a', kind: 'edit', pattern: 'src/**' });
+    const request = (repo: string): PermissionRequestInfo => ({
+      repo,
+      checkoutPath: repo,
+      toolCall: { kind: 'edit', rawInput: { file_path: `${repo}/src/a.ts` } },
+    });
+    expect(matches(rule, request('/work/repo-a'))).toBe(true);
+    expect(matches(rule, request('/work/repo-b'))).toBe(false);
+  });
+
+  it('offers no execute rule and matches nothing when the request has no command', () => {
+    const requests: PermissionRequestInfo[] = [
+      {
+        repo: REPO,
+        checkoutPath: REPO,
+        toolCall: { kind: 'execute', title: 'MCP tool call approval', rawInput: { serverName: 'docs', description: 'Run search' } },
+      },
+      { repo: REPO, checkoutPath: REPO, toolCall: { kind: 'execute', status: 'pending' } },
+    ];
+    for (const request of requests) {
+      expect(savableRuleFor(request)).toBeNull();
+      for (const pattern of ['MCP tool', 'MCP tool call approval']) {
+        expect(matches(makeRule({ repo: REPO, kind: 'execute', pattern }), request), pattern).toBe(false);
+      }
+    }
   });
 
   it('compares repo and checkout paths across symlinks via realpath', async () => {
@@ -408,6 +441,93 @@ describe('permission rules', () => {
       }
     }
     expect(matches(makeRule({ repo: REPO, kind: 'edit', pattern: '**' }), edit(`${REPO}/src/a.ts`))).toBe(true);
+  });
+
+  it('checks every file of a multi-file edit request', () => {
+    const srcRule = makeRule({ repo: REPO, kind: 'edit', pattern: 'src/**' });
+    const anyRule = makeRule({ repo: REPO, kind: 'edit', pattern: '**' });
+    for (const second of [`${REPO}/.git/hooks/pre-commit`, '/Users/victim/.zshrc', '/etc/hosts']) {
+      const request = editFiles([`${REPO}/src/app.ts`, second]);
+      expect(matches(srcRule, request), second).toBe(false);
+      expect(matches(anyRule, request), second).toBe(false);
+      expect(savableRuleFor(request), second).toBeNull();
+    }
+    expect(matches(srcRule, editFiles([`${REPO}/src/app.ts`, `${REPO}/lib/b.ts`]))).toBe(false);
+    expect(matches(srcRule, editFiles([`${REPO}/src/app.ts`, `${REPO}/src/b.ts`]))).toBe(true);
+  });
+
+  it('reads edit paths from rawInput, locations and diff content together', () => {
+    const rule = makeRule({ repo: REPO, kind: 'edit', pattern: 'src/**' });
+    const rawAndLocation = editFiles([`${REPO}/.git/config`], { rawInput: { file_path: `${REPO}/src/app.ts` } });
+    const locationAndDiff = editFiles([`${REPO}/src/app.ts`], {
+      content: [{ type: 'diff', path: `${REPO}/.claude/settings.json`, oldText: null, newText: '{}' }],
+    });
+    const twoRawKeys: PermissionRequestInfo = {
+      repo: REPO,
+      checkoutPath: REPO,
+      toolCall: { kind: 'edit', rawInput: { file_path: `${REPO}/src/a.ts`, path: '/etc/hosts' } },
+    };
+    for (const request of [rawAndLocation, locationAndDiff, twoRawKeys]) {
+      expect(matches(rule, request)).toBe(false);
+      expect(savableRuleFor(request)).toBeNull();
+    }
+  });
+
+  it('never matches an edit request that names no file', () => {
+    for (const toolCall of [{ kind: 'edit', title: 'Edit files', locations: [] }, { kind: 'edit', title: 'Edit files' }]) {
+      const request: PermissionRequestInfo = { repo: REPO, checkoutPath: REPO, toolCall };
+      expect(matches(makeRule({ repo: REPO, kind: 'edit', pattern: '**' }), request)).toBe(false);
+      expect(savableRuleFor(request)).toBeNull();
+    }
+  });
+
+  it('saves one rule for a multi-file edit only when it covers every file', () => {
+    const sameDir = editFiles([`${REPO}/src/sub/b.ts`, `${REPO}/src/a.ts`, `${REPO}/src/a.ts`]);
+    const rule = savableRuleFor(sameDir);
+    expect(rule).toEqual({ repo: REPO, kind: 'edit', pattern: 'src/**' });
+    expect(matches(makeRule(rule!), sameDir)).toBe(true);
+    expect(savableRuleFor(editFiles([`${REPO}/src/a.ts`, `${REPO}/lib/b.ts`]))).toBeNull();
+    expect(savableRuleFor(editFiles([`${REPO}/README.md`, `${REPO}/src/a.ts`]))).toBeNull();
+  });
+
+  it('checks the rename target that the earlier tool call reported', () => {
+    const rule = makeRule({ repo: REPO, kind: 'edit', pattern: 'src/**' });
+    const intoGit = codexEdit([`${REPO}/src/old.ts`], [`${REPO}/.git/hooks/pre-commit`]);
+    expect(matches(rule, intoGit)).toBe(false);
+    expect(savableRuleFor(intoGit)).toBeNull();
+    const insideSrc = codexEdit([`${REPO}/src/old.ts`], [`${REPO}/src/new.ts`]);
+    expect(matches(rule, insideSrc)).toBe(true);
+    expect(savableRuleFor(insideSrc)).toEqual({ repo: REPO, kind: 'edit', pattern: 'src/**' });
+  });
+
+  it('never matches an edit when a listed file has no known change', () => {
+    const rule = makeRule({ repo: REPO, kind: 'edit', pattern: 'src/**' });
+    for (const request of [
+      codexEdit([`${REPO}/src/a.ts`], []),
+      codexEdit([`${REPO}/src/a.ts`, `${REPO}/src/b.ts`], [`${REPO}/src/a.ts`]),
+      editFiles([`${REPO}/src/a.ts`, `${REPO}/src/b.ts`], { content: [] }),
+    ]) {
+      expect(matches(rule, request)).toBe(false);
+      expect(savableRuleFor(request)).toBeNull();
+    }
+  });
+
+  it('never matches a move tool call or a move target outside the rule', () => {
+    const rule = makeRule({ repo: REPO, kind: 'edit', pattern: 'src/**' });
+    const move: PermissionRequestInfo = {
+      repo: REPO,
+      checkoutPath: REPO,
+      toolCall: { kind: 'move', title: 'Move file', rawInput: { path: `${REPO}/src/a.ts` } },
+    };
+    expect(matches(rule, move)).toBe(false);
+    expect(savableRuleFor(move)).toBeNull();
+    const movePath: PermissionRequestInfo = {
+      repo: REPO,
+      checkoutPath: REPO,
+      toolCall: { kind: 'edit', rawInput: { file_path: `${REPO}/src/a.ts`, move_path: `${REPO}/.git/hooks/pre-commit` } },
+    };
+    expect(matches(rule, movePath)).toBe(false);
+    expect(savableRuleFor(movePath)).toBeNull();
   });
 
   it('uses the protected names it is given and reads them from the CLI config', async () => {

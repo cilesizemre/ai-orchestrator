@@ -1774,6 +1774,7 @@ export class SessionManager {
             typeof update.toolCallId === 'string' && update.toolCallId
           ) {
             this.stageWatcher?.observeToolUpdate(active.meta.id, update.toolCallId, update);
+            this.permissionBroker.observeToolUpdate(active.meta.id, update);
           }
         }
       },

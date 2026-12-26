@@ -1,6 +1,6 @@
 import type { KeyboardEvent } from 'react';
 import type { PermissionOptionView, PermissionRulePreview } from '../../shared/protocol.js';
-import type { Backend } from '../../shared/types.js';
+import { agentOffersAllowAlways, type Backend } from '../../shared/types.js';
 import { isAllowOptionKind, selectedPermissionOption, type PermissionItem } from './timeline.js';
 
 export const PERMISSION_SETTINGS_HASH = '#/settings/permissions';
@@ -67,21 +67,15 @@ function appRememberText(rule: PermissionRulePreview): ButtonText {
       description: `${intro} Commands that start with "${rule.pattern}" run without asking. ${SETTINGS_HINT}`,
     };
   }
-  if (rule.kind === 'edit') {
-    return {
-      label: `Always allow edits: ${rule.pattern}`,
-      description: `${intro} Edits to files that match "${rule.pattern}" run without asking. ${SETTINGS_HINT}`,
-    };
-  }
   return {
-    label: `Always allow: ${rule.pattern}`,
-    description: `${intro} Requests named "${rule.pattern}" run without asking. ${SETTINGS_HINT}`,
+    label: `Always allow edits: ${rule.pattern}`,
+    description: `${intro} Edits to files that match "${rule.pattern}" run without asking. ${SETTINGS_HINT}`,
   };
 }
 
 export function PermissionCard({ item, agent, expired = false, answering = false, onAnswer }: PermissionCardProps) {
   const effectiveState = item.state === 'pending' && expired ? 'expired' : item.state;
-  const agentRemembers = item.options.some((opt) => opt.kind === 'allow_always');
+  const agentRemembers = agentOffersAllowAlways(item.options);
   const allowOnceOption = findAllowOnceOption(item.options);
   const appRemember = !agentRemembers && allowOnceOption && item.rule ? appRememberText(item.rule) : null;
   const selectedOption = selectedPermissionOption(item);

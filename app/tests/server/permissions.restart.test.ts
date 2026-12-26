@@ -225,6 +225,63 @@ describe('permissions across restart', () => {
     }
   });
 
+  it('checks the files of the earlier tool call when a saved edit rule would allow the request', async () => {
+    await fs.writeFile(
+      path.join(dataDir, 'settings.json'),
+      JSON.stringify({
+        permissionRules: [{ id: 'rule-src', repo: repoDir, kind: 'edit', pattern: 'src/**', createdAt: '2026-11-26T00:00:00.000Z' }],
+      }),
+      'utf8',
+    );
+    const server = await startServer({
+      dataDir,
+      aiHome,
+      rootsFile,
+      baseEnv: {
+        ...process.env,
+        AI_ORCHESTRATOR_FAKE_AGENT: path.join(scenariosDir, 'codex-edit-permission.json'),
+      },
+    });
+
+    try {
+      const { ws, received, waitForEvent } = await connectWs(server.port, server.token);
+      ws.send(
+        JSON.stringify({
+          type: 'session.create',
+          requestId: 'req-create-edit',
+          repo: repoDir,
+          choice: { kind: 'current' },
+          team: agyTeam,
+          prompt: 'Edit files',
+        } satisfies ClientCommand),
+      );
+
+      const asked = await waitForEvent(
+        (e): e is Extract<ServerEvent, { type: 'permission.request' }> => e.type === 'permission.request',
+      );
+      expect(asked.toolCall).toMatchObject({ toolCallId: 'edit-into-git' });
+      expect(asked.rule).toBeUndefined();
+      expect(received.some((e) => e.type === 'permission.resolved' && e.autoAllowed === true)).toBe(true);
+
+      ws.send(
+        JSON.stringify({
+          type: 'permission.answer',
+          requestId: 'req-deny-edit',
+          sessionId: asked.sessionId,
+          permissionId: asked.permissionId,
+          optionId: 'deny',
+        } satisfies ClientCommand),
+      );
+      await waitForEvent(
+        (e): e is Extract<ServerEvent, { type: 'session.updated' }> =>
+          e.type === 'session.updated' && e.session.id === asked.sessionId && e.session.status === 'idle',
+      );
+      ws.close();
+    } finally {
+      await server.close();
+    }
+  });
+
   it('emits notify on turn end from running to idle', async () => {
     const notifications: Array<{ title: string; body: string; sessionId?: string }> = [];
     const server = await startServer({

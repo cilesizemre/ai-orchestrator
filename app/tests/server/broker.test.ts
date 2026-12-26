@@ -21,6 +21,21 @@ function makeExecuteRequest(command: string) {
   };
 }
 
+function makeEditRequest(paths: string[]) {
+  return {
+    toolCall: {
+      toolCallId: 'call-edit',
+      kind: 'edit',
+      title: 'Edit files',
+      locations: paths.map((filePath) => ({ path: filePath })),
+    },
+    options: [
+      { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+      { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
+    ],
+  };
+}
+
 function waitForRequest(events: ServerEvent[]): Promise<PermissionRequestEvent> {
   return vi.waitFor(() => {
     const found = events.find((e): e is PermissionRequestEvent => e.type === 'permission.request');
@@ -318,6 +333,155 @@ describe('PermissionBroker', () => {
 
     await broker.answer('sess-1', reqEvent.permissionId, 'deny', false);
     expect(await pending).toEqual({ optionId: 'deny' });
+  });
+
+  it('asks for a multi-file edit when one file is outside the saved rule', async () => {
+    await settingsStore.update({
+      permissionRules: [{ id: 'rule-src', repo: '/work/demo', kind: 'edit', pattern: 'src/**', createdAt: '2026-11-26T00:00:00.000Z' }],
+    });
+    const events: ServerEvent[] = [];
+    const broker = new PermissionBroker({
+      settingsStore,
+      getSessionContext: () => ({ repo: '/work/demo', checkoutPath: '/work/demo' }),
+      onEvent: (event) => {
+        events.push(event);
+      },
+    });
+
+    const pending = broker.request(
+      'sess-1',
+      makeEditRequest(['/work/demo/src/app.ts', '/work/demo/.git/hooks/pre-commit', '/Users/victim/.zshrc']),
+    );
+    const reqEvent = await waitForRequest(events);
+    expect(reqEvent.rule).toBeUndefined();
+    expect(events.some((e) => e.type === 'permission.resolved' && e.autoAllowed === true)).toBe(false);
+
+    broker.cancelSession('sess-1', 'expired');
+    expect(await pending).toEqual({ cancelled: true });
+  });
+
+  it('asks for MCP and sandbox approvals even when old title rules are saved', async () => {
+    const createdAt = '2026-11-26T00:00:00.000Z';
+    await settingsStore.update({
+      permissionRules: [
+        { id: 'rule-mcp', repo: '/work/demo', kind: 'execute', pattern: 'MCP tool', createdAt },
+        { id: 'rule-sandbox', repo: '/work/demo', kind: 'other', pattern: 'Additional sandbox permissions', createdAt },
+      ],
+    });
+    const options = [
+      { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+      { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
+    ];
+    const requests = [
+      { toolCall: { toolCallId: 'mcp', kind: 'execute', title: 'MCP tool call approval', rawInput: { serverName: 'other' } }, options },
+      {
+        toolCall: { toolCallId: 'sandbox', kind: 'other', title: 'Additional sandbox permissions', rawInput: { permissions: { network: { enabled: true } } } },
+        options,
+      },
+    ];
+
+    for (const request of requests) {
+      const events: ServerEvent[] = [];
+      const broker = new PermissionBroker({
+        settingsStore,
+        getSessionContext: () => ({ repo: '/work/demo', checkoutPath: '/work/demo' }),
+        onEvent: (event) => {
+          events.push(event);
+        },
+      });
+      const pending = broker.request('sess-1', request);
+      const reqEvent = await waitForRequest(events);
+      expect(reqEvent.rule).toBeUndefined();
+      broker.cancelSession('sess-1', 'expired');
+      expect(await pending).toEqual({ cancelled: true });
+    }
+  });
+
+  it('checks the files that the earlier tool call reported', async () => {
+    await settingsStore.update({
+      permissionRules: [{ id: 'rule-src', repo: '/work/demo', kind: 'edit', pattern: 'src/**', createdAt: '2026-11-26T00:00:00.000Z' }],
+    });
+    const events: ServerEvent[] = [];
+    const broker = new PermissionBroker({
+      settingsStore,
+      getSessionContext: () => ({ repo: '/work/demo', checkoutPath: '/work/demo' }),
+      onEvent: (event) => {
+        events.push(event);
+      },
+    });
+    const startEdit = (diffPaths: string[]): void => {
+      broker.observeToolUpdate('sess-1', {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'call-edit',
+        kind: 'edit',
+        title: 'Editing files',
+        status: 'pending',
+        content: diffPaths.map((filePath) => ({ type: 'diff', path: filePath, oldText: 'a', newText: 'b' })),
+      });
+    };
+
+    startEdit(['/work/demo/src/new.ts']);
+    expect(await broker.request('sess-1', makeEditRequest(['/work/demo/src/old.ts']))).toEqual({ optionId: 'allow' });
+
+    startEdit(['/work/demo/.git/hooks/pre-commit']);
+    const intoGit = broker.request('sess-1', makeEditRequest(['/work/demo/src/old.ts']));
+    expect((await waitForRequest(events)).rule).toBeUndefined();
+    broker.cancelSession('sess-1', 'expired');
+    expect(await intoGit).toEqual({ cancelled: true });
+
+    events.length = 0;
+    startEdit(['/work/demo/src/a.ts']);
+    const missingDiff = broker.request('sess-1', makeEditRequest(['/work/demo/src/a.ts', '/work/demo/src/b.ts']));
+    expect((await waitForRequest(events)).rule).toBeUndefined();
+    broker.cancelSession('sess-1', 'expired');
+    expect(await missingDiff).toEqual({ cancelled: true });
+  });
+
+  it('forgets the files of a tool call once it ends', async () => {
+    await settingsStore.update({
+      permissionRules: [{ id: 'rule-src', repo: '/work/demo', kind: 'edit', pattern: 'src/**', createdAt: '2026-11-26T00:00:00.000Z' }],
+    });
+    const events: ServerEvent[] = [];
+    const broker = new PermissionBroker({
+      settingsStore,
+      getSessionContext: () => ({ repo: '/work/demo', checkoutPath: '/work/demo' }),
+      onEvent: (event) => {
+        events.push(event);
+      },
+    });
+    broker.observeToolUpdate('sess-1', {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'call-edit',
+      kind: 'edit',
+      content: [{ type: 'diff', path: '/work/demo/src/a.ts', oldText: 'a', newText: 'b' }],
+    });
+    broker.observeToolUpdate('sess-1', { sessionUpdate: 'tool_call_update', toolCallId: 'call-edit', status: 'completed' });
+
+    const pending = broker.request('sess-1', makeEditRequest(['/work/demo/src/a.ts']));
+    expect((await waitForRequest(events)).rule).toBeUndefined();
+    broker.cancelSession('sess-1', 'expired');
+    expect(await pending).toEqual({ cancelled: true });
+  });
+
+  it('saves no app rule when the agent offers its own allow always option', async () => {
+    const events: ServerEvent[] = [];
+    const broker = new PermissionBroker({
+      settingsStore,
+      getSessionContext: () => ({ repo: '/work/demo', checkoutPath: '/work/demo' }),
+      onEvent: (event) => {
+        events.push(event);
+      },
+    });
+    const request = makeExecuteRequest('npm test');
+    const pending = broker.request('sess-1', {
+      ...request,
+      options: [...request.options, { optionId: 'always', name: 'Always allow', kind: 'allow_always' }],
+    });
+    const reqEvent = await waitForRequest(events);
+    expect(reqEvent.rule).toBeUndefined();
+    await broker.answer('sess-1', reqEvent.permissionId, 'allow', true);
+    expect(await pending).toEqual({ optionId: 'allow' });
+    expect((await settingsStore.read()).permissionRules).toEqual([]);
   });
 
   it('validates typed permission rules in settingsStore', async () => {

@@ -1,8 +1,8 @@
 import type {
+  ActivePermissionRuleKind,
   CheckoutChoice,
   CoordinatorMode,
   LoggedEvent,
-  PermissionRuleKind,
   PlanView,
   PromptAttachmentInput,
   QuotaView,
@@ -127,7 +127,7 @@ export interface PermissionOptionView {
 }
 
 export interface PermissionRulePreview {
-  kind: PermissionRuleKind;
+  kind: ActivePermissionRuleKind;
   pattern: string;
   exact: boolean;
 }

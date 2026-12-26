@@ -155,6 +155,19 @@ describe('permission timeline', () => {
     expect(items).toContainEqual({ kind: 'notice', text: 'Could not save the permission rule: disk full', tone: 'error' });
   });
 
+  it('offers no app button for an old rule preview that is no longer used', () => {
+    const toolCall = { kind: 'fetch', title: 'Fetch docs' };
+    const options = [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }];
+    const items = buildTimeline([
+      appEvent(1, 'permission.request', { permissionId: 'p1', toolCall, options, rule: { kind: 'other', pattern: 'Fetch docs', exact: false } }),
+    ]);
+    const permissions = items.filter((item): item is PermissionItem => item.kind === 'permission');
+    expect(permissions[0]).toMatchObject({ rule: null });
+    render(<PermissionCard item={permissions[0]!} agent="agy" onAnswer={() => {}} />);
+    expect(rememberButtons()).toHaveLength(0);
+    cleanup();
+  });
+
   it('attaches the offered rule to a permission the agent already asked for', () => {
     const toolCall = { kind: 'execute', title: 'npm test', rawInput: { command: 'npm test' } };
     const options = [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }];

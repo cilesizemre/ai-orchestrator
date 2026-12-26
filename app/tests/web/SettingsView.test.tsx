@@ -77,6 +77,32 @@ describe('SettingsView', () => {
     expect(screen.getByRole('button', { name: 'Add subscription' })).toBeTruthy();
   });
 
+  it('marks old rules that no longer work as inactive', () => {
+    const createdAt = '2026-11-26T00:00:00.000Z';
+    const initial = makeSettings({
+      permissionRules: [
+        { id: 'r-other', repo: '/work/demo', kind: 'other', pattern: 'Fetch docs', createdAt },
+        { id: 'r-exec', repo: '/work/demo', kind: 'execute', pattern: 'npm test', createdAt },
+      ],
+    });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify(initial), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    useAppStore.setState({ settings: initial });
+
+    render(<SettingsView onClose={vi.fn()} />);
+    openTab('Permissions');
+
+    expect(screen.getAllByText('Inactive')).toHaveLength(1);
+    const otherRow = screen.getByText('Fetch docs').closest('[data-rule-id]') as HTMLElement;
+    expect(otherRow.getAttribute('data-rule-id')).toBe('r-other');
+    expect(within(otherRow).getByText('Inactive')).toBeTruthy();
+    expect(within(otherRow).getByRole('button', { name: 'Delete rule Fetch docs' })).toBeTruthy();
+  });
+
   it('moves between tabs with the arrow keys', () => {
     const initial = makeSettings();
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(

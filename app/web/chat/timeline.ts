@@ -322,7 +322,7 @@ function parsePermissionOptions(raw: unknown): PermissionOptionView[] {
   return result;
 }
 
-const RULE_PREVIEW_KINDS = new Set(['execute', 'edit', 'other']);
+const RULE_PREVIEW_KINDS = new Set(['execute', 'edit']);
 
 function parsePermissionRule(raw: unknown): PermissionRulePreview | null {
   if (

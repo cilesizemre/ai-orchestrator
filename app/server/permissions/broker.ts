@@ -1,14 +1,18 @@
 import crypto from 'node:crypto';
 import type { PermissionOptionView, PermissionRulePreview, ServerEvent } from '../../shared/protocol.js';
+import { agentOffersAllowAlways } from '../../shared/types.js';
 import type { PermissionAnswer } from '../acp/acpClient.js';
 import type { SettingsStore } from '../settings/settingsStore.js';
 import {
   matches,
   normalizeRealPath,
+  reportedToolCallFiles,
   requiresExactCommandRule,
   savableRuleFor,
   type PermissionRule,
   type RuleOptions,
+  type SavableRule,
+  type ToolCallFiles,
 } from './rules.js';
 
 export interface SessionContext {
@@ -36,7 +40,7 @@ interface PendingEntry {
   resolve: (answer: PermissionAnswer) => void;
 }
 
-type DerivedRule = Omit<PermissionRule, 'id' | 'createdAt'>;
+type DerivedRule = SavableRule;
 
 function previewRule(rule: DerivedRule): PermissionRulePreview {
   return {
@@ -76,6 +80,19 @@ function isAllowOptionKind(kind: string): boolean {
   return kind === 'allow_once' || kind === 'allow_always';
 }
 
+function isToolCallReport(update: unknown): update is Record<string, unknown> & { toolCallId: string } {
+  return (
+    isRecord(update) &&
+    (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') &&
+    typeof update.toolCallId === 'string' &&
+    update.toolCallId.length > 0
+  );
+}
+
+function hasEnded(update: Record<string, unknown>): boolean {
+  return update.status === 'completed' || update.status === 'failed';
+}
+
 export class PermissionBroker {
   private readonly settingsStore: SettingsStore;
   private readonly getSessionContext: (sessionId: string) => SessionContext | null;
@@ -88,6 +105,7 @@ export class PermissionBroker {
   private readonly onEvent: ((event: ServerEvent) => void) | undefined;
   private readonly ruleOptions: RuleOptions;
   private readonly pending = new Map<string, PendingEntry>();
+  private readonly toolCallFiles = new Map<string, Map<string, Partial<ToolCallFiles>>>();
   private ruleWriteQueue: Promise<void> = Promise.resolve();
 
   constructor(opts: PermissionBrokerOptions) {
@@ -118,16 +136,40 @@ export class PermissionBroker {
     return count;
   }
 
+  observeToolUpdate(sessionId: string, update: unknown): void {
+    if (!isToolCallReport(update)) {
+      return;
+    }
+    const calls = this.toolCallFiles.get(sessionId) ?? new Map<string, Partial<ToolCallFiles>>();
+    if (hasEnded(update)) {
+      calls.delete(update.toolCallId);
+    } else {
+      const earlier = update.sessionUpdate === 'tool_call' ? {} : calls.get(update.toolCallId);
+      calls.set(update.toolCallId, { ...earlier, ...reportedToolCallFiles(update) });
+    }
+    if (calls.size > 0) {
+      this.toolCallFiles.set(sessionId, calls);
+    } else {
+      this.toolCallFiles.delete(sessionId);
+    }
+  }
+
+  private earlierFiles(sessionId: string, toolCall: unknown): Partial<ToolCallFiles> | undefined {
+    const toolCallId = isRecord(toolCall) ? toolCall.toolCallId : undefined;
+    return typeof toolCallId === 'string' ? this.toolCallFiles.get(sessionId)?.get(toolCallId) : undefined;
+  }
+
   async request(sessionId: string, req: unknown): Promise<PermissionAnswer> {
     const toolCall = isRecord(req) ? req.toolCall : null;
     const options = parsePermissionOptions(req);
     const context = this.getSessionContext(sessionId);
     const repo = context?.repo ?? '';
     const checkoutPath = context?.checkoutPath ?? repo;
+    const requestInfo = { repo, checkoutPath, toolCall, earlierFiles: this.earlierFiles(sessionId, toolCall) };
 
     const settings = await this.settingsStore.read();
     const matchedRule = repo
-      ? settings.permissionRules.find((rule) => matches(rule, { repo, checkoutPath, toolCall }, this.ruleOptions))
+      ? settings.permissionRules.find((rule) => matches(rule, requestInfo, this.ruleOptions))
       : undefined;
     const allowOnceOption = options.find((opt) => opt.kind === 'allow_once');
 
@@ -152,7 +194,7 @@ export class PermissionBroker {
     }
 
     const permissionId = crypto.randomUUID();
-    const rule = savableRuleFor({ repo, checkoutPath, toolCall }, this.ruleOptions);
+    const rule = agentOffersAllowAlways(options) ? null : savableRuleFor(requestInfo, this.ruleOptions);
     const preview = rule ? { rule: previewRule(rule) } : {};
     let resolveAnswer!: (answer: PermissionAnswer) => void;
     const answerPromise = new Promise<PermissionAnswer>((resolve) => {
@@ -246,6 +288,7 @@ export class PermissionBroker {
   }
 
   cancelSession(sessionId: string, outcome: 'expired' | 'cancelled' = 'expired'): void {
+    this.toolCallFiles.delete(sessionId);
     const matching: PendingEntry[] = [];
     for (const [id, entry] of this.pending) {
       if (entry.sessionId === sessionId) {

@@ -1,9 +1,11 @@
-import type { PermissionRule } from '../../shared/types.js';
+import { isActivePermissionRule, type PermissionRule } from '../../shared/types.js';
 
 export interface PermissionRulesProps {
   rules: PermissionRule[];
   onDelete: (id: string) => void;
 }
+
+const INACTIVE_RULE_HINT = 'This kind of rule no longer works. You can delete it.';
 
 function repoDisplayName(repoPath: string): string {
   const trimmed = repoPath.replace(/\/+$/, '');
@@ -21,16 +23,23 @@ export function PermissionRules({ rules, onDelete }: PermissionRulesProps) {
       {rules.map((rule) => (
         <div
           key={rule.id}
+          data-rule-id={rule.id}
           className="flex items-center gap-3 rounded-[10px] border border-line bg-panel px-3 py-2.5 text-[13px]"
         >
           <span className="shrink-0 rounded-full border border-line bg-panel2 px-2 py-0.5 text-[11px] font-medium text-muted">
             {rule.kind}
           </span>
+          {!isActivePermissionRule(rule) && (
+            <span className="shrink-0 rounded-full border border-warn/50 bg-warn/10 px-2 py-0.5 text-[11px] font-medium text-warn">
+              Inactive
+            </span>
+          )}
           <div className="min-w-0 flex-1">
             <div className="truncate font-mono text-[12.5px] text-text">{rule.pattern}</div>
             <div className="truncate text-[11.5px] text-muted" title={rule.repo}>
               {repoDisplayName(rule.repo)}
             </div>
+            {!isActivePermissionRule(rule) && <div className="truncate text-[11.5px] text-warn">{INACTIVE_RULE_HINT}</div>}
           </div>
           <button
             type="button"

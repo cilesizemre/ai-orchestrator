@@ -1,0 +1,105 @@
+{
+  "steps": [
+    {
+      "expect": "prompt"
+    },
+    {
+      "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "edit-inside",
+        "title": "Editing files",
+        "kind": "edit",
+        "status": "pending",
+        "content": [
+          {
+            "type": "diff",
+            "path": "src/new.ts",
+            "oldText": "a\n",
+            "newText": "b\n"
+          }
+        ]
+      }
+    },
+    {
+      "permission": {
+        "toolCall": {
+          "toolCallId": "edit-inside",
+          "title": "Editing files",
+          "locations": [
+            {
+              "path": "src/old.ts"
+            }
+          ],
+          "kind": "edit",
+          "status": "pending"
+        },
+        "options": [
+          {
+            "optionId": "allow",
+            "name": "Allow",
+            "kind": "allow_once"
+          },
+          {
+            "optionId": "deny",
+            "name": "Deny",
+            "kind": "reject_once"
+          }
+        ]
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "edit-inside",
+        "status": "completed"
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "edit-into-git",
+        "title": "Editing files",
+        "kind": "edit",
+        "status": "pending",
+        "content": [
+          {
+            "type": "diff",
+            "path": ".git/hooks/pre-commit",
+            "oldText": "",
+            "newText": "x\n"
+          }
+        ]
+      }
+    },
+    {
+      "permission": {
+        "toolCall": {
+          "toolCallId": "edit-into-git",
+          "title": "Editing files",
+          "locations": [
+            {
+              "path": "src/old.ts"
+            }
+          ],
+          "kind": "edit",
+          "status": "pending"
+        },
+        "options": [
+          {
+            "optionId": "allow",
+            "name": "Allow",
+            "kind": "allow_once"
+          },
+          {
+            "optionId": "deny",
+            "name": "Deny",
+            "kind": "reject_once"
+          }
+        ]
+      }
+    },
+    {
+      "stop": "end_turn"
+    }
+  ]
+}
