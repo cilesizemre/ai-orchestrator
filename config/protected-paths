@@ -8,3 +8,7 @@
 _agents
 _agent
 .aws
+.mcp.json
+opencode.json
+opencode.jsonc
+.cursor

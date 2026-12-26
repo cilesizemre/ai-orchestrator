@@ -220,7 +220,7 @@ test_opencode_permissions() {
   for cmd in "git status" "git status --short" "git diff" "git diff --stat" "git log --oneline -5" "git show HEAD"; do
     oc_any_allows "$cmd" "$allow" || fail "not allowed: $cmd"
   done
-  for d in .git .claude .codex .gemini .opencode .agents .agent _agents _agent .aws; do
+  for d in .git .claude .codex .gemini .opencode .agents .agent _agents _agent .aws .mcp.json opencode.json opencode.jsonc .cursor; do
     for a in edit write; do
       paths=$(jq -r --arg a "$a" '.permissions[] | select(.action == $a and .effect == "deny") | .resource' "$cfg")
       for cmd in "$d" "$d/config" "sub/$d" "sub/$d/x"; do

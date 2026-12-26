@@ -623,7 +623,7 @@ test_agy_impl_settings_keep_exact_patterns() {
   jq -e '.permissions.allow | index("command(make lint)")' "$RDIR/agy-settings.json" >/dev/null || fail "agy settings lack make lint"
   assert_eq null "$(jq -c .allowPatterns "$RDIR/agy-settings.json")" "agy settings have only agy keys"
   assert_eq "$(jq -c .permissions.deny "$RDIR/agy-settings.json")" "$(jq -c .permissions.deny "$s")" "same deny rules"
-  for d in .git .claude .codex .gemini .opencode .agents .agent _agents _agent .aws; do
+  for d in .git .claude .codex .gemini .opencode .agents .agent _agents _agent .aws .mcp.json opencode.json opencode.jsonc .cursor; do
     jq -e --arg r "write_file($d/)" '.permissions.deny | index($r)' "$s" >/dev/null || fail "deny missing write_file($d/)"
   done
 }

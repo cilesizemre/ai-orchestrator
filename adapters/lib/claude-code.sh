@@ -38,10 +38,10 @@ cc_resolve_error() {
 }
 
 cc_protected_rules() {
-  local names dir tool
+  local names name tool
   names=$(protected_names) || return 1
-  while IFS= read -r dir; do
-    for tool in Edit Write MultiEdit; do printf '%s\n' "$tool(./$dir/**)" "$tool(**/$dir/**)"; done
+  while IFS= read -r name; do
+    for tool in Edit Write MultiEdit; do printf '%s\n' "$tool(./$name)" "$tool(**/$name)" "$tool(./$name/**)" "$tool(**/$name/**)"; done
   done <<< "$names"
 }
 

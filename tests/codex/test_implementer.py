@@ -73,7 +73,7 @@ class ImplementerTests(unittest.TestCase):
     def test_protected_names_come_from_config(self):
         listed = {line.strip() for line in (ROOT / 'config' / 'protected-paths').read_text().splitlines() if line.strip()}
         self.assertEqual(impl.PROTECTED, listed)
-        for path in ('.aws/credentials', 'pkg/_Agents/x', '.Claude/settings.json'):
+        for path in ('.aws/credentials', 'pkg/_Agents/x', '.Claude/settings.json', '.mcp.json', 'pkg/opencode.json'):
             with self.subTest(path=path), self.assertRaises(impl.Failure):
                 self.policy.write(path, 'bad', None)
 

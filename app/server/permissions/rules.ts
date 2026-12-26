@@ -47,6 +47,7 @@ const FIND_ACTION_FLAGS = new Set(['-exec', '-execdir', '-ok', '-okdir', '-delet
 const GIT_VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env']);
 export const DEFAULT_PROTECTED_NAMES: readonly string[] = [
   '.git', '.claude', '.codex', '.gemini', '.opencode', '.agents', '.agent', '_agents', '_agent', '.aws',
+  '.mcp.json', 'opencode.json', 'opencode.jsonc', '.cursor',
 ];
 // Split command strings on whitespace runs.
 const WHITESPACE_RE = /\s+/;

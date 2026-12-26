@@ -286,7 +286,7 @@ When no round could run: exit 9 only if every pick hit quota. Otherwise exit 4 i
   - If impl cannot record a kept round, it warns and writes `round-N/evidence-incomplete` with the reason.
   - `impl changes <stage-id> --live` checks the current allowlist and takes the repo lock. It compares current files on paths in the saved stage patch to their baselines and writes `<state>/changes.live.patch`. Use the saved patches for stages that lack complete published evidence.
 - impl writes no refs, config or hooks into the user's `.git`. The copy has its own `.git`.
-- Protected paths are in `config/protected-paths` (`.git`, `.claude`, `.codex`, `.gemini`, `.opencode`, `.agents`, `.agent`, `_agents`, `_agent`, `.aws`). Every backend denies writes to them at any depth.
+- Protected paths are in `config/protected-paths` (`.git`, `.claude`, `.codex`, `.gemini`, `.opencode`, `.agents`, `.agent`, `_agents`, `_agent`, `.aws`, `.mcp.json`, `opencode.json`, `opencode.jsonc`, `.cursor`). Every backend denies writes to them at any depth.
   - Publish checks every changed path again, in any letter case. If one is protected, impl publishes nothing from the round. The state is `refused`, exit 9, and the notes name the paths.
   - `impl workspace publish` refuses it too. Show the paths to the user. Copy what they want by hand, or discard the round.
 - A stage made before private workspaces cannot be resumed (exit 2). Start a new `impl run`. `impl changes` still shows its patch.

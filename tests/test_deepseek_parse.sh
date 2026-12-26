@@ -523,8 +523,10 @@ test_deepseek_permission_lists() {
   for t in "Bash(find *-exec*)" "Bash(find *-delete*)" "Bash(find *-ok*)" "Bash(find *-fprint*)"; do
     grep -qxF "$t" <<<"$deny" || fail "deny missing $t"
   done
-  for d in .git .claude .codex .gemini .opencode .agents .agent _agents _agent .aws; do
+  for d in .git .claude .codex .gemini .opencode .agents .agent _agents _agent .aws .mcp.json opencode.json opencode.jsonc .cursor; do
     for t in Edit Write MultiEdit; do
+      grep -qxF "$t(./$d)" <<<"$deny" || fail "deny missing $t(./$d)"
+      grep -qxF "$t(**/$d)" <<<"$deny" || fail "deny missing $t(**/$d)"
       grep -qxF "$t(./$d/**)" <<<"$deny" || fail "deny missing $t(./$d/**)"
       grep -qxF "$t(**/$d/**)" <<<"$deny" || fail "deny missing $t(**/$d/**)"
     done

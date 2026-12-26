@@ -1949,6 +1949,22 @@ test_workspace_holds_protected_paths() {
   assert_eq discarded "$(cat "$stage/round-1/disposition")" "discarded"
 }
 
+test_workspace_holds_protected_config_files() {
+  local rc=0 stage
+  fb_env
+  STUB_STUB1_WRITES='.mcp.json=servers;pkg/opencode.json=a;opencode.jsonc=b;.cursor/rules/x.mdc=c;ok.txt=fine' impl_run --pick stub1:a:low || rc=$?
+  assert_eq 9 "$rc" "exit"
+  stage=$(only_stage)
+  assert_eq refused "$(cat "$stage/round-1/disposition")" "disposition"
+  grep -qF 'the child changed protected agent config paths, so nothing was published: .cursor/rules/x.mdc, .mcp.json, opencode.jsonc, pkg/opencode.json.' "$TEST_TMP/out" ||
+    fail "held paths not named: $(cat "$TEST_TMP/out")"
+  assert_no_file "$TEST_TMP/repo/.mcp.json"
+  assert_no_file "$TEST_TMP/repo/pkg"
+  assert_no_file "$TEST_TMP/repo/opencode.jsonc"
+  assert_no_file "$TEST_TMP/repo/.cursor"
+  assert_no_file "$TEST_TMP/repo/ok.txt"
+}
+
 test_workspace_publishes_lookalike_names() {
   local rc=0
   fb_env

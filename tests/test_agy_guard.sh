@@ -103,12 +103,13 @@ test_guard_denies_protected_dirs() {
   guard_ws
   for path in .git/config .GIT/config "$WS/.git/hooks/pre-commit" .git .claude/settings.json .Claude/settings.local.json \
       .agents/workflows/x.md .agent/rules.md _agents/x _agent/x .gemini/settings.json .opencode/opencode.json .codex/config.toml sub/.codex/hooks.json \
-      src/.git/config sub/.claude/x .aws/credentials .AWS/config .CLAUDE/settings.json pkg/.Codex/config.toml pkg/_Agents/x; do
+      src/.git/config sub/.claude/x .aws/credentials .AWS/config .CLAUDE/settings.json pkg/.Codex/config.toml pkg/_Agents/x \
+      .mcp.json pkg/.MCP.json opencode.json sub/opencode.jsonc .cursor/rules/x.mdc; do
     guard_write write_file "$(guard_path_args Path "$path")"
     guard_expect_deny "path [$path]"
   done
   case $(jq -r .reason <<<"$OUT") in *"protected paths"*".aws"*) ;; *) fail "reason: $OUT" ;; esac
-  for path in src/claude.txt src/aws/x src/.claudex/y; do
+  for path in src/claude.txt src/aws/x src/.claudex/y src/mcp.json opencode.json.bak; do
     guard_write write_file "$(guard_path_args Path "$path")"
     assert_eq "" "$OUT" "allowed path [$path]"
   done

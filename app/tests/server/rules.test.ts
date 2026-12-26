@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  DEFAULT_PROTECTED_NAMES,
   matches,
   readProtectedNames,
   requiresExactCommandRule,
@@ -539,6 +540,7 @@ describe('permission rules', () => {
     const aiHome = path.resolve(import.meta.dirname, '../../..');
     const listed = (await fs.readFile(path.join(aiHome, 'config', 'protected-paths'), 'utf8')).split('\n').map((line) => line.trim()).filter(Boolean);
     expect(await readProtectedNames(aiHome)).toEqual(listed);
+    expect(DEFAULT_PROTECTED_NAMES).toEqual(listed);
     expect(await readProtectedNames(path.join(os.tmpdir(), 'no-such-ai-home'))).toContain('.git');
   });
 });
