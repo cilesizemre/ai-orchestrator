@@ -156,6 +156,7 @@ export interface PrepareAttachmentsOptions {
   getPath?: () => Promise<string>;
   baseEnv?: NodeJS.ProcessEnv;
   downscaleImage?: ImageDownscaler;
+  signal?: AbortSignal;
 }
 
 export interface PreparedAttachmentsResult {
@@ -637,6 +638,7 @@ export async function prepareAttachments(opts: PrepareAttachmentsOptions): Promi
   if (opts.attachments.length === 0) {
     return { blocks: [], refs: [] };
   }
+  opts.signal?.throwIfAborted();
 
   await fs.mkdir(opts.attachmentsDir, { recursive: true });
   const downscaler = opts.downscaleImage ?? downscaleImageWithSips;
@@ -647,6 +649,7 @@ export async function prepareAttachments(opts: PrepareAttachmentsOptions): Promi
   const refs: AttachmentRef[] = [];
 
   for (let i = 0; i < opts.attachments.length; i += 1) {
+    opts.signal?.throwIfAborted();
     const checked = await openCheckedAttachment(opts.attachments[i]!);
     const { input, safeName, source } = checked;
     let mimeType = checked.mimeType;
@@ -667,6 +670,7 @@ export async function prepareAttachments(opts: PrepareAttachmentsOptions): Promi
         throw new Error(`Image "${safeName}" exceeds the 5 MB limit even after downscaling`);
       }
 
+      opts.signal?.throwIfAborted();
       const hash = crypto.createHash('sha256').update(bytes).digest('hex');
       const storedName = `${hash}${storedExtension(safeName, mimeType, 'image')}`;
       await fs.writeFile(path.join(opts.attachmentsDir, storedName), bytes);
@@ -689,6 +693,7 @@ export async function prepareAttachments(opts: PrepareAttachmentsOptions): Promi
 
     const smallBytes = sourceSize(source) <= MAX_TEXT_BYTES ? await readSource(source) : null;
     if (smallBytes && isTextLikeFile(safeName, mimeType, smallBytes)) {
+      opts.signal?.throwIfAborted();
       const bytes = smallBytes;
       const hash = crypto.createHash('sha256').update(bytes).digest('hex');
       const textMime = mimeType === 'application/octet-stream' ? 'text/plain' : mimeType;
@@ -723,6 +728,7 @@ export async function prepareAttachments(opts: PrepareAttachmentsOptions): Promi
     const hash = await hashSource(source);
     const size = sourceSize(source);
     const storedName = `${hash}${storedExtension(safeName, mimeType, 'file')}`;
+    opts.signal?.throwIfAborted();
     await writeSource(source, path.join(opts.attachmentsDir, storedName));
 
     const insidePath =
@@ -735,6 +741,7 @@ export async function prepareAttachments(opts: PrepareAttachmentsOptions): Promi
     if (insidePath) {
       targetPath = insidePath;
     } else {
+      opts.signal?.throwIfAborted();
       const copied = await copyIntoCheckoutAttachments(
         opts.checkoutPath,
         opts.sessionId,

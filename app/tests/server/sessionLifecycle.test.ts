@@ -7,6 +7,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import { inspectWorktree, mergeWorktree, removeWorktree, resolveCheckout } from '../../server/git/checkouts.js';
 import { startServer } from '../../server/index.js';
+import { prepareAttachments } from '../../server/sessions/attachments.js';
+import { SessionManager } from '../../server/sessions/sessionManager.js';
+import { SessionStore } from '../../server/sessions/sessionStore.js';
+import { seedSubscriptions } from '../../server/subscriptions/seed.js';
 import { parseClientCommand } from '../../server/ws.js';
 import { MAX_ATTACHMENT_BYTES } from '../../shared/attachmentLimits.js';
 import type { ClientCommand, ServerEvent } from '../../shared/protocol.js';
@@ -922,6 +926,69 @@ describe('session lifecycle WS and HTTP integration', () => {
     } finally {
       client.ws.close();
       await server.close();
+    }
+  });
+
+  it('waits for a pending attachment copy before close() and delete() finish', async () => {
+    const pdf = path.join(tempDir, 'slow.pdf');
+    const pdfBytes = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x00, 0xff, 0x00, 0x01]);
+    await fs.writeFile(pdf, pdfBytes);
+
+    let signalStarted!: () => void;
+    const copyStarted = new Promise<void>((resolve) => { signalStarted = resolve; });
+    let releaseCopy!: () => void;
+    const copyGate = new Promise<void>((resolve) => { releaseCopy = resolve; });
+    let observedSignal: AbortSignal | undefined;
+
+    const store = await SessionStore.open(dataDir);
+    const manager = new SessionManager({
+      store,
+      aiHome,
+      getRoots: async () => [tempDir],
+      getSubscriptions: async () => seedSubscriptions(),
+      baseEnv: { ...process.env, AI_ORCHESTRATOR_FAKE_AGENT: scenarioPath },
+      prepareAttachments: async (opts) => {
+        observedSignal = opts.signal;
+        signalStarted();
+        await copyGate;
+        return prepareAttachments({ ...opts, signal: undefined });
+      },
+    });
+
+    try {
+      const created = await manager.create({
+        repo: repoDir,
+        choice: { kind: 'current' },
+        team: AGY_TEAM,
+        prompt: 'Read slow PDF',
+        attachments: [{ name: 'slow.pdf', mimeType: 'application/pdf', size: pdfBytes.length, path: pdf }],
+      });
+      await copyStarted;
+
+      let closeFinished = false;
+      const closePromise = manager.close(created.id).then(() => {
+        closeFinished = true;
+      });
+      let deleteFinished = false;
+      const deletePromise = manager.delete(created.id, { removeWorktree: false }).then(() => {
+        deleteFinished = true;
+      });
+
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      expect(observedSignal?.aborted).toBe(true);
+      expect(closeFinished).toBe(false);
+      expect(deleteFinished).toBe(false);
+
+      releaseCopy();
+      await Promise.all([closePromise, deletePromise]);
+
+      expect(closeFinished).toBe(true);
+      expect(deleteFinished).toBe(true);
+      expect(await pathExists(path.join(repoDir, '.ai-attachments'))).toBe(false);
+      expect(await pathExists(path.join(dataDir, 'sessions', created.id))).toBe(false);
+    } finally {
+      releaseCopy?.();
+      await manager.closeAll();
     }
   });
 });

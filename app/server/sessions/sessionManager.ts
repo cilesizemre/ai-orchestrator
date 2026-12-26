@@ -114,6 +114,7 @@ export interface SessionManagerOptions {
   stageWatcher?: StageWatcher;
   planWatcher?: PlanWatcher;
   agentStartupTimeoutMs?: number;
+  prepareAttachments?: typeof prepareAttachments;
 }
 
 type CheckoutOwner = Pick<SessionMeta, 'id' | 'title'>;
@@ -132,6 +133,8 @@ interface ActiveSession {
   exitPromise: Promise<void>;
   resolveExit: () => void;
   inFlightPrompts: number;
+  pendingTurns: Set<Promise<void>>;
+  closeController: AbortController;
   pendingPromptAttachments: Array<AttachmentRef[]>;
 }
 
@@ -389,6 +392,8 @@ function createActiveSession(meta: SessionMeta, log: EventLog, checkoutOwner: Ch
     exitPromise,
     resolveExit,
     inFlightPrompts: 0,
+    pendingTurns: new Set(),
+    closeController: new AbortController(),
     pendingPromptAttachments: [],
   };
 }
@@ -404,10 +409,12 @@ export class SessionManager {
   private readonly permissionBroker: PermissionBroker;
   private readonly stageWatcher: StageWatcher | undefined;
   private readonly planWatcher: PlanWatcher | undefined;
+  private readonly prepareAttachmentsFn: typeof prepareAttachments;
   private readonly listeners = new Set<(event: ServerEvent) => void>();
   private readonly active = new Map<string, ActiveSession>();
   private readonly checkoutClaims = new Map<string, { owner: CheckoutOwner; count: number }>();
   private readonly opening = new Map<string, Promise<SessionMeta>>();
+  private readonly closing = new Map<string, Promise<void>>();
   private readonly creating = new Set<Promise<SessionMeta>>();
   private readonly histories = new Map<string, SessionHistory>();
   private readonly replayEpoch = crypto.randomUUID();
@@ -434,6 +441,7 @@ export class SessionManager {
     this.onPermissionHandler = opts.onPermission;
     this.stageWatcher = opts.stageWatcher;
     this.planWatcher = opts.planWatcher;
+    this.prepareAttachmentsFn = opts.prepareAttachments ?? prepareAttachments;
     this.agentStartupTimeoutMs = opts.agentStartupTimeoutMs;
     if (opts.onEvent) {
       this.listeners.add(opts.onEvent);
@@ -1017,6 +1025,23 @@ export class SessionManager {
   }
 
   async close(id: string): Promise<void> {
+    const existingClose = this.closing.get(id);
+    if (existingClose) {
+      await existingClose;
+      return;
+    }
+    const operation = this.closeSession(id);
+    this.closing.set(id, operation);
+    try {
+      await operation;
+    } finally {
+      if (this.closing.get(id) === operation) {
+        this.closing.delete(id);
+      }
+    }
+  }
+
+  private async closeSession(id: string): Promise<void> {
     const active = this.active.get(id);
     if (active) {
       // Closing the ACP connection can settle its prompts before the process exits.
@@ -1025,6 +1050,7 @@ export class SessionManager {
         : undefined;
       try {
         active.closing = true;
+        active.closeController.abort();
         this.permissionBroker.cancelSession(id, 'expired');
         this.stageWatcher?.stopSession(id);
         this.planWatcher?.unwatch(id);
@@ -1034,6 +1060,7 @@ export class SessionManager {
         if (active.client) {
           await active.client.close();
         }
+        await Promise.allSettled([...active.pendingTurns]);
         if (active.meta.status !== 'idle') {
           await this.setStatus(active, 'idle');
         }
@@ -1072,9 +1099,11 @@ export class SessionManager {
     if (this.historyPruneTimer) clearTimeout(this.historyPruneTimer);
     const ids = [...this.active.keys()];
     await Promise.allSettled(ids.map((id) => this.close(id)));
+    await Promise.allSettled([...this.closing.values()]);
     await Promise.allSettled([...this.creating, ...this.opening.values()]);
     // A startup may have published its ActiveSession after the first close snapshot.
     await Promise.allSettled([...this.active.keys()].map((id) => this.close(id)));
+    await Promise.allSettled([...this.closing.values()]);
     this.permissionBroker.expireAll();
     this.stageWatcher?.close();
     this.planWatcher?.close();
@@ -1204,7 +1233,7 @@ export class SessionManager {
       const gitEnv: NodeJS.ProcessEnv = { ...baseEnv, PATH: resolvedPath };
       await assertWorktreeRemovable(meta.checkout, gitEnv);
 
-      if (this.active.has(id)) {
+      if (this.active.has(id) || this.closing.has(id)) {
         await this.close(id);
       }
 
@@ -1275,7 +1304,7 @@ export class SessionManager {
         }
       }
 
-      if (this.active.has(id) || LIVE_STATUSES.has(meta.status)) {
+      if (this.active.has(id) || this.closing.has(id) || LIVE_STATUSES.has(meta.status)) {
         await this.close(id);
       }
 
@@ -1396,9 +1425,9 @@ export class SessionManager {
       }
 
       this.deleting.add(id);
-      if (this.active.has(id) || LIVE_STATUSES.has(meta.status)) await this.close(id);
+      if (this.active.has(id) || this.closing.has(id) || LIVE_STATUSES.has(meta.status)) await this.close(id);
       await this.opening.get(id)?.catch(() => {});
-      if (this.active.has(id)) await this.close(id);
+      if (this.active.has(id) || this.closing.has(id)) await this.close(id);
 
       if (opts.removeWorktree && meta.checkout.kind === 'worktree' && wtStatus?.isWorktree && wtStatus.exists) {
         await gitRemoveWorktree(meta.checkout, gitEnv, { force: Boolean(opts.force) });
@@ -1568,7 +1597,7 @@ export class SessionManager {
       if (this.creating.size) return;
       for (const [id, history] of this.histories) {
         if (this.histories.size <= MAX_CACHED_HISTORIES) break;
-        if (history.log.canEvict && !this.active.has(id) && !this.opening.has(id) && !this.deleting.has(id)) {
+        if (history.log.canEvict && !this.active.has(id) && !this.opening.has(id) && !this.closing.has(id) && !this.deleting.has(id)) {
           this.histories.delete(id);
         }
       }
@@ -1662,38 +1691,46 @@ export class SessionManager {
       throw new Error(`Session ${active.meta.id} is not open`);
     }
     active.inFlightPrompts += 1;
+    const turnPromise = (async () => {
+      try {
+        let content: string | ContentBlock[] = text;
+        if (attachments && attachments.length > 0) {
+          const prepared = await this.prepareAttachmentsFn({
+            sessionId: active.meta.id,
+            attachments,
+            checkoutPath: active.meta.checkout.path,
+            attachmentsDir: this.store.attachmentsDir(active.meta.id),
+            getPath: this.getPathFn,
+            baseEnv: this.resolveBaseEnv(),
+            signal: active.closeController.signal,
+          });
+          if (active.closing || active.exited) throw promptNotSentError(active);
+          content = buildPromptBlocks(text, prepared.blocks);
+          active.pendingPromptAttachments.push(prepared.refs);
+        }
+        const turn = client.prompt(acpSessionId, content);
+        if (requestId !== undefined) {
+          this.emit({ type: 'prompt.accepted', requestId, sessionId: active.meta.id });
+        }
+        await this.waitForPromptCompletion(active, turn);
+      } finally {
+        active.inFlightPrompts -= 1;
+        releaseTurn();
+        if (
+          !active.closing &&
+          !active.exited &&
+          active.inFlightPrompts === 0 &&
+          !this.permissionBroker.hasPending(active.meta.id)
+        ) {
+          await this.setStatus(active, 'idle');
+        }
+      }
+    })();
+    active.pendingTurns.add(turnPromise);
     try {
-      let content: string | ContentBlock[] = text;
-      if (attachments && attachments.length > 0) {
-        const prepared = await prepareAttachments({
-          sessionId: active.meta.id,
-          attachments,
-          checkoutPath: active.meta.checkout.path,
-          attachmentsDir: this.store.attachmentsDir(active.meta.id),
-          getPath: this.getPathFn,
-          baseEnv: this.resolveBaseEnv(),
-        });
-        if (active.closing || active.exited) throw promptNotSentError(active);
-        content = buildPromptBlocks(text, prepared.blocks);
-        active.pendingPromptAttachments.push(prepared.refs);
-      }
-      const turn = client.prompt(acpSessionId, content);
-      if (requestId !== undefined) {
-        this.emit({ type: 'prompt.accepted', requestId, sessionId: active.meta.id });
-      }
-      await this.waitForPromptCompletion(active, turn);
+      await turnPromise;
     } finally {
-      active.inFlightPrompts -= 1;
-      // Another session can start once this turn has stopped, even on an idle event callback.
-      releaseTurn();
-      if (
-        !active.closing &&
-        !active.exited &&
-        active.inFlightPrompts === 0 &&
-        !this.permissionBroker.hasPending(active.meta.id)
-      ) {
-        await this.setStatus(active, 'idle');
-      }
+      active.pendingTurns.delete(turnPromise);
     }
   }
 
