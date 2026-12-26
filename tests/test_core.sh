@@ -82,6 +82,22 @@ test_bad_pick_format() {
   assert_no_file "$STATE"
 }
 
+test_allow_rejects_other_tool_rules() {
+  local rc=0 value
+  impl_env
+  make_repo "$TEST_TMP/repo"
+  for value in 'Bash(x) Write(//**)' 'x) Write(//**' 'Bash(x),Edit)' $'Bash(x\nWrite)' $'make\rtest' $'make\ntest'; do
+    rc=0
+    impl_run --pick stub:x:low --allow "$value" || rc=$?
+    assert_eq 2 "$rc" "exit for $value"
+  done
+  assert_no_file "$STATE"
+  rc=0
+  impl_run --pick stub:x:low --allow 'Bash(flutter analyze*)' || rc=$?
+  assert_eq 0 "$rc" "exit for wrapped pattern"
+  assert_eq 'flutter analyze*' "$(cat "$(only_stage)/allow")" "unwrapped allow pattern"
+}
+
 test_repo_not_allowed() {
   local rc=0
   impl_env "$TEST_TMP/allowed"

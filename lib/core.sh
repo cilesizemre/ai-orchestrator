@@ -326,7 +326,9 @@ add_allow() {
   local r=$1
   case $r in
     'Bash('*')') r=${r#"Bash("}; r=${r%")"} ;;
-    *'('*|*')'*) die 2 "--allow takes a shell command pattern like \"flutter analyze*\" or \"Bash(flutter analyze*)\": $1" ;;
+  esac
+  case $r in
+    *'('*|*')'*|*$'\r'*|*$'\n'*) die 2 "--allow takes a shell command pattern like \"flutter analyze*\" or \"Bash(flutter analyze*)\": $1" ;;
   esac
   [ -n "$r" ] || die 2 "--allow needs a value"
   EXTRA_ALLOW+=("$r")
