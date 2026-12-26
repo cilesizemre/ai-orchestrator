@@ -289,6 +289,16 @@ describe('settings store', () => {
     expect(backupContent).toBe(corruptContent);
   });
 
+  it('still treats a settings file whose root is not an object as corrupt', async () => {
+    const dataDir = await makeDataDir();
+    await fs.writeFile(path.join(dataDir, 'settings.json'), '[]', 'utf8');
+
+    const store = createSettingsStore(dataDir);
+
+    expect(await store.read()).toEqual(seededDefaults());
+    expect(store.corruptBackupPath()).toMatch(/settings\.json\.bad-\d+$/);
+  });
+
   it('flags an empty settings file that was moved aside in GET /api/settings', async () => {
     const dataDir = await makeDataDir();
     await fs.writeFile(path.join(dataDir, 'settings.json'), '', 'utf8');
@@ -1103,6 +1113,66 @@ describe('settings store subscriptions', () => {
       await fs.readFile(path.join(dataDir, 'settings.json'), 'utf8'),
     );
     expect((await fs.stat(path.join(dataDir, backups[0] ?? ''))).mode & 0o777).toBe(0o600);
+  });
+
+  it('ignores unknown keys from a newer build and keeps the rest of the file', async () => {
+    const dataDir = await makeDataDir();
+    const account = subscription({
+      id: 'deepseek-work', isDefault: true, preLaunchCommand: 'echo ready', env: { WORKSPACE_TOKEN: 'kept' },
+    });
+    const rule = { id: 'rule-1', repo: '/work/demo', kind: 'execute', pattern: 'npm test', createdAt: '2026-11-26T00:00:00.000Z' };
+    const work = sessionProfile('Work', account.id);
+    await writeSettingsFile(dataDir, {
+      theme: 'light',
+      permissionRules: [rule],
+      subscriptions: [account],
+      sessionProfiles: { work },
+      lastTeam: team(),
+      notifications: { sound: false, futureSetting: 1, events: { stageNeedsYou: false, futureEvent: true } },
+      sessionActionPrefs: { markDone: { removeWorktree: true }, archive: { removeWorktree: true } },
+    });
+
+    const settings = await createSettingsStore(dataDir).read();
+
+    expect(settings).toMatchObject({
+      theme: 'light', permissionRules: [rule], subscriptions: [account], sessionProfiles: { work }, lastTeam: team(),
+    });
+    expect(settings.sessionActionPrefs).toEqual({ markDone: { removeWorktree: true } });
+    const defaults = defaultNotificationSettings();
+    expect(settings.notifications).toEqual({ ...defaults, sound: false, events: { ...defaults.events, stageNeedsYou: false } });
+    expect(await badCopies(dataDir)).toEqual([]);
+  });
+
+  it('drops only a malformed rule or value and keeps accounts, other rules and profiles', async () => {
+    const dataDir = await makeDataDir();
+    const account = subscription({
+      id: 'deepseek-work', isDefault: true, preLaunchCommand: 'echo ready', env: { WORKSPACE_TOKEN: 'kept' },
+    });
+    const rule = { id: 'rule-1', repo: '/work/demo', kind: 'execute', pattern: 'npm test', createdAt: '2026-11-26T00:00:00.000Z' };
+    const { createdAt: _missing, ...ruleWithoutDate } = { ...rule, id: 'rule-2' };
+    const work = sessionProfile('Work', account.id);
+    const original = {
+      theme: 'light',
+      permissionRules: [rule, ruleWithoutDate],
+      subscriptions: [account],
+      sessionProfiles: { work },
+      notifications: { when: 'never', sound: false, events: { turnError: 'no', stageNeedsYou: true } },
+      doneGroupFolded: { '/repo/a': true, '/repo/b': 'yes' },
+    };
+    await writeSettingsFile(dataDir, original);
+
+    const settings = await createSettingsStore(dataDir).read();
+
+    expect(settings).toMatchObject({
+      theme: 'light', permissionRules: [rule], subscriptions: [account], sessionProfiles: { work },
+    });
+    expect(settings.notifications).toEqual({ ...defaultNotificationSettings(), sound: false });
+    expect(settings.doneGroupFolded).toEqual({ '/repo/a': true });
+    const backups = await badCopies(dataDir);
+    expect(backups).toHaveLength(1);
+    expect(JSON.parse(await fs.readFile(path.join(dataDir, backups[0]!), 'utf8'))).toEqual({
+      ...original, _subscriptionSeedVersion: 2,
+    });
   });
 
   it('copies the file once per distinct set of dropped entries', async () => {

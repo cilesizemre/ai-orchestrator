@@ -61,8 +61,6 @@ export class InvalidSettingsError extends Error {
   }
 }
 
-class InvalidImplementerIdentityError extends InvalidSettingsError {}
-
 const SETTINGS_FILE_MODE = 0o600;
 const SUBSCRIPTION_SEED_VERSION = 2;
 const VALID_COORDINATORS = new Set<CoordinatorBackend>(COORDINATOR_BACKENDS);
@@ -77,6 +75,7 @@ const VALID_NOTIFICATION_EVENT_KEYS = new Set<keyof NotificationEvents>([
   'stageFinished',
   'stageNeedsYou',
 ]);
+const VALID_SESSION_ACTION_KEYS = new Set<keyof SessionActionPrefs>(['markDone', 'delete']);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -135,14 +134,9 @@ function parseImplementers(value: unknown, field: string): Team['implementers'] 
   } catch (err) {
     if (!(err instanceof ImplementerRouteError)) throw err;
     if (err.reason === 'list') throw new InvalidSettingsError(`Invalid ${field}`);
-    if (err.reason === 'duplicate') {
-      throw new InvalidImplementerIdentityError(
-        field === 'session profile implementers'
-          ? `A session profile can only include each implementer once. ${err.message}`
-          : err.message,
-      );
+    if (err.reason === 'duplicate' && field === 'session profile implementers') {
+      throw new InvalidSettingsError(`A session profile can only include each implementer once. ${err.message}`);
     }
-    if (err.reason === 'subscriptionId') throw new InvalidImplementerIdentityError(err.message);
     throw new InvalidSettingsError(err.message);
   }
 }
@@ -194,6 +188,39 @@ function parseLeniently<T>(parse: () => T, mode: ParseMode, dropped: unknown): T
     }
     throw err;
   }
+}
+
+function parseOwnField<T>(
+  record: Record<string, unknown>,
+  key: string,
+  fallback: T,
+  parse: (value: unknown) => T,
+  mode: ParseMode,
+  wrapDropped: (entry: Record<string, unknown>) => unknown = (entry) => entry,
+): T {
+  if (!Object.hasOwn(record, key)) {
+    return fallback;
+  }
+  const value = record[key];
+  const parsed = parseLeniently(() => ({ value: parse(value) }), mode, wrapDropped({ [key]: value }));
+  return parsed ? parsed.value : fallback;
+}
+
+function rejectUnknownKeys(record: Record<string, unknown>, known: ReadonlySet<string>, field: string, mode: ParseMode): void {
+  if (mode.lenient) {
+    return;
+  }
+  const unknownKey = Object.keys(record).find((key) => !known.has(key));
+  if (unknownKey !== undefined) {
+    throw new InvalidSettingsError(`Invalid ${field} key: ${unknownKey}`);
+  }
+}
+
+function parseBoolean(value: unknown, field: string): boolean {
+  if (typeof value !== 'boolean') {
+    throw new InvalidSettingsError(`Invalid ${field}`);
+  }
+  return value;
 }
 
 const SUBSCRIPTION_LIMITS = {
@@ -476,38 +503,39 @@ function parseSubscriptions(value: unknown, mode: ParseMode): Subscription[] {
   return promoteMissingDefaults(keepOneDefaultPerBackend(clearDisabledDefaults(accepted), mode.lenient));
 }
 
-function parsePermissionRules(value: unknown): PermissionRule[] {
+function parsePermissionRules(value: unknown, mode: ParseMode): PermissionRule[] {
   if (!Array.isArray(value)) {
     throw new InvalidSettingsError('Invalid permissionRules');
   }
-  const rules: PermissionRule[] = [];
-  for (const item of value) {
-    if (!isRecord(item)) {
-      throw new InvalidSettingsError('Invalid permission rule entry');
-    }
-    if (
-      typeof item.id !== 'string' ||
-      !item.id ||
-      typeof item.repo !== 'string' ||
-      !item.repo ||
-      typeof item.kind !== 'string' ||
-      !VALID_RULE_KINDS.has(item.kind as PermissionRuleKind) ||
-      typeof item.pattern !== 'string' ||
-      !item.pattern ||
-      typeof item.createdAt !== 'string' ||
-      !item.createdAt
-    ) {
-      throw new InvalidSettingsError('Invalid permission rule entry');
-    }
-    rules.push({
-      id: item.id,
-      repo: item.repo,
-      kind: item.kind as PermissionRuleKind,
-      pattern: item.pattern,
-      createdAt: item.createdAt,
-    });
+  return value.flatMap((item) => {
+    const rule = parseLeniently(() => parsePermissionRule(item), mode, { permissionRules: item });
+    return rule ? [rule] : [];
+  });
+}
+
+function parsePermissionRule(item: unknown): PermissionRule {
+  if (
+    !isRecord(item) ||
+    typeof item.id !== 'string' ||
+    !item.id ||
+    typeof item.repo !== 'string' ||
+    !item.repo ||
+    typeof item.kind !== 'string' ||
+    !VALID_RULE_KINDS.has(item.kind as PermissionRuleKind) ||
+    typeof item.pattern !== 'string' ||
+    !item.pattern ||
+    typeof item.createdAt !== 'string' ||
+    !item.createdAt
+  ) {
+    throw new InvalidSettingsError('Invalid permission rule entry');
   }
-  return rules;
+  return {
+    id: item.id,
+    repo: item.repo,
+    kind: item.kind as PermissionRuleKind,
+    pattern: item.pattern,
+    createdAt: item.createdAt,
+  };
 }
 
 function parsePanelWidth(
@@ -530,95 +558,87 @@ function parsePanelWidth(
   throw new InvalidSettingsError(`Invalid ${key}`);
 }
 
-function parseSessionActionPrefs(value: unknown): SessionActionPrefs {
+function parseSessionActionPrefs(value: unknown, mode: ParseMode): SessionActionPrefs {
   if (!isRecord(value)) {
     throw new InvalidSettingsError('Invalid sessionActionPrefs');
   }
+  rejectUnknownKeys(value, VALID_SESSION_ACTION_KEYS, 'sessionActionPrefs', mode);
   const result: SessionActionPrefs = {};
-  for (const [key, entry] of Object.entries(value)) {
-    if (key !== 'markDone' && key !== 'delete') {
-      throw new InvalidSettingsError(`Invalid sessionActionPrefs key: ${key}`);
+  for (const key of VALID_SESSION_ACTION_KEYS) {
+    const pref = parseOwnField(value, key, undefined, (entry) => parseSessionActionPref(entry, key), mode, (entry) => ({
+      sessionActionPrefs: entry,
+    }));
+    if (pref) {
+      result[key] = pref;
     }
-    if (entry === undefined) {
-      continue;
-    }
-    if (!isRecord(entry) || typeof entry.removeWorktree !== 'boolean') {
-      throw new InvalidSettingsError(`Invalid sessionActionPrefs.${key}`);
-    }
-    result[key] = { removeWorktree: entry.removeWorktree };
   }
   return result;
 }
 
-function parseDoneGroupFolded(value: unknown): Record<string, boolean> {
+function parseSessionActionPref(value: unknown, key: keyof SessionActionPrefs): SessionActionPref | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (!isRecord(value) || typeof value.removeWorktree !== 'boolean') {
+    throw new InvalidSettingsError(`Invalid sessionActionPrefs.${key}`);
+  }
+  return { removeWorktree: value.removeWorktree };
+}
+
+function parseDoneGroupFolded(value: unknown, mode: ParseMode): Record<string, boolean> {
   if (!isRecord(value)) {
     throw new InvalidSettingsError('Invalid doneGroupFolded');
   }
   const result: Record<string, boolean> = {};
   for (const [key, entry] of Object.entries(value)) {
-    if (!key || typeof entry !== 'boolean') {
-      throw new InvalidSettingsError('Invalid doneGroupFolded');
+    const folded = parseLeniently(() => parseDoneGroupEntry(key, entry), mode, { doneGroupFolded: { [key]: entry } });
+    if (folded !== null) {
+      result[key] = folded;
     }
-    result[key] = entry;
   }
   return result;
 }
 
-function parseNotificationSettings(value: unknown, base: NotificationSettings): NotificationSettings {
+function parseDoneGroupEntry(key: string, entry: unknown): boolean {
+  if (!key || typeof entry !== 'boolean') {
+    throw new InvalidSettingsError('Invalid doneGroupFolded');
+  }
+  return entry;
+}
+
+function parseNotificationWhen(value: unknown): NotificationWhen {
+  if (typeof value !== 'string' || !VALID_NOTIFICATION_WHEN.has(value as NotificationWhen)) {
+    throw new InvalidSettingsError('Invalid notifications.when');
+  }
+  return value as NotificationWhen;
+}
+
+function parseNotificationEvents(value: unknown, base: NotificationEvents, mode: ParseMode): NotificationEvents {
+  if (!isRecord(value)) {
+    throw new InvalidSettingsError('Invalid notifications.events');
+  }
+  rejectUnknownKeys(value, VALID_NOTIFICATION_EVENT_KEYS, 'notifications.events', mode);
+  const events: NotificationEvents = { ...base };
+  for (const key of VALID_NOTIFICATION_EVENT_KEYS) {
+    events[key] = parseOwnField(value, key, base[key], (entry) => parseBoolean(entry, `notifications.events.${key}`), mode, (entry) => ({
+      notifications: { events: entry },
+    }));
+  }
+  return events;
+}
+
+function parseNotificationSettings(value: unknown, base: NotificationSettings, mode: ParseMode): NotificationSettings {
   if (!isRecord(value)) {
     throw new InvalidSettingsError('Invalid notifications');
   }
-  for (const key of Object.keys(value)) {
-    if (!VALID_NOTIFICATION_KEYS.has(key)) {
-      throw new InvalidSettingsError(`Invalid notifications key: ${key}`);
-    }
-  }
-
-  let enabled = base.enabled;
-  if (Object.hasOwn(value, 'enabled')) {
-    if (typeof value.enabled !== 'boolean') {
-      throw new InvalidSettingsError('Invalid notifications.enabled');
-    }
-    enabled = value.enabled;
-  }
-
-  let when = base.when;
-  if (Object.hasOwn(value, 'when')) {
-    if (typeof value.when !== 'string' || !VALID_NOTIFICATION_WHEN.has(value.when as NotificationWhen)) {
-      throw new InvalidSettingsError('Invalid notifications.when');
-    }
-    when = value.when as NotificationWhen;
-  }
-
-  let sound = base.sound;
-  if (Object.hasOwn(value, 'sound')) {
-    if (typeof value.sound !== 'boolean') {
-      throw new InvalidSettingsError('Invalid notifications.sound');
-    }
-    sound = value.sound;
-  }
-
-  const events: NotificationEvents = { ...base.events };
-  if (Object.hasOwn(value, 'events')) {
-    if (!isRecord(value.events)) {
-      throw new InvalidSettingsError('Invalid notifications.events');
-    }
-    for (const [key, entry] of Object.entries(value.events)) {
-      if (!VALID_NOTIFICATION_EVENT_KEYS.has(key as keyof NotificationEvents)) {
-        throw new InvalidSettingsError(`Invalid notifications.events key: ${key}`);
-      }
-      if (typeof entry !== 'boolean') {
-        throw new InvalidSettingsError(`Invalid notifications.events.${key}`);
-      }
-      events[key as keyof NotificationEvents] = entry;
-    }
-  }
-
+  rejectUnknownKeys(value, VALID_NOTIFICATION_KEYS, 'notifications', mode);
+  const field = <T>(key: keyof NotificationSettings, fallback: T, parse: (entry: unknown) => T): T =>
+    parseOwnField(value, key, fallback, parse, mode, (entry) => ({ notifications: entry }));
   return {
-    enabled,
-    when,
-    sound,
-    events,
+    enabled: field('enabled', base.enabled, (entry) => parseBoolean(entry, 'notifications.enabled')),
+    when: field('when', base.when, parseNotificationWhen),
+    sound: field('sound', base.sound, (entry) => parseBoolean(entry, 'notifications.sound')),
+    events: field('events', { ...base.events }, (entry) => parseNotificationEvents(entry, base.events, mode)),
   };
 }
 
@@ -640,74 +660,53 @@ export function defaultSettings(): Settings {
   };
 }
 
+function parseLastRepo(value: unknown): string | null {
+  if (value === null || typeof value === 'string') {
+    return value;
+  }
+  throw new InvalidSettingsError('Invalid lastRepo');
+}
+
+function parseTheme(value: unknown): Theme {
+  if (value === 'dark' || value === 'light') {
+    return value;
+  }
+  throw new InvalidSettingsError('Invalid theme');
+}
+
+function copySessionActionPrefs(prefs: SessionActionPrefs): SessionActionPrefs {
+  return {
+    ...(prefs.markDone ? { markDone: { ...prefs.markDone } } : {}),
+    ...(prefs.delete ? { delete: { ...prefs.delete } } : {}),
+  };
+}
+
 function parseSettingsObject(raw: unknown, base: Settings, options: ParseMode): Settings {
   if (!isRecord(raw)) {
     throw new InvalidSettingsError('Settings must be a JSON object');
   }
 
-  let lastTeam = base.lastTeam;
-  if (Object.hasOwn(raw, 'lastTeam')) {
-    try {
-      lastTeam = raw.lastTeam === null ? null : parseTeam(raw.lastTeam);
-    } catch (err) {
-      // Older lastTeam records could contain ambiguous implementer identities.
-      if (!options.lenient || !(err instanceof InvalidImplementerIdentityError)) throw err;
-      options.onDrop?.({ lastTeam: raw.lastTeam });
-    }
-  }
+  const field = <T>(key: keyof Settings, fallback: T, parse: (value: unknown) => T): T =>
+    parseOwnField(raw, key, fallback, parse, options);
 
-  let lastRepo = base.lastRepo;
-  if (Object.hasOwn(raw, 'lastRepo')) {
-    if (raw.lastRepo !== null && typeof raw.lastRepo !== 'string') {
-      throw new InvalidSettingsError('Invalid lastRepo');
-    }
-    lastRepo = raw.lastRepo;
-  }
-
-  let teamPickerFolded = base.teamPickerFolded;
-  if (Object.hasOwn(raw, 'teamPickerFolded')) {
-    if (typeof raw.teamPickerFolded !== 'boolean') {
-      throw new InvalidSettingsError('Invalid teamPickerFolded');
-    }
-    teamPickerFolded = raw.teamPickerFolded;
-  }
-
-  let theme = base.theme;
-  if (Object.hasOwn(raw, 'theme')) {
-    if (raw.theme !== 'dark' && raw.theme !== 'light') {
-      throw new InvalidSettingsError('Invalid theme');
-    }
-    theme = raw.theme;
-  }
-
-  let permissionRules = base.permissionRules;
-  if (Object.hasOwn(raw, 'permissionRules')) {
-    permissionRules = parsePermissionRules(raw.permissionRules);
-  }
+  const lastTeam = field('lastTeam', base.lastTeam, (value) => (value === null ? null : parseTeam(value)));
+  const lastRepo = field('lastRepo', base.lastRepo, parseLastRepo);
+  const teamPickerFolded = field('teamPickerFolded', base.teamPickerFolded, (value) => parseBoolean(value, 'teamPickerFolded'));
+  const theme = field('theme', base.theme, parseTheme);
+  const permissionRules = field('permissionRules', base.permissionRules, (value) => parsePermissionRules(value, options));
 
   const leftPanelWidth = parsePanelWidth(raw, 'left', base.leftPanelWidth, options.lenient);
   const rightPanelWidth = parsePanelWidth(raw, 'right', base.rightPanelWidth, options.lenient);
 
-  let sessionActionPrefs: SessionActionPrefs = {
-    ...(base.sessionActionPrefs.markDone ? { markDone: { ...base.sessionActionPrefs.markDone } } : {}),
-    ...(base.sessionActionPrefs.delete ? { delete: { ...base.sessionActionPrefs.delete } } : {}),
-  };
-  if (Object.hasOwn(raw, 'sessionActionPrefs')) {
-    sessionActionPrefs = parseSessionActionPrefs(raw.sessionActionPrefs);
-  }
-
-  let doneGroupFolded: Record<string, boolean> = { ...base.doneGroupFolded };
-  if (Object.hasOwn(raw, 'doneGroupFolded')) {
-    doneGroupFolded = parseDoneGroupFolded(raw.doneGroupFolded);
-  }
-
-  let notifications: NotificationSettings = {
-    ...base.notifications,
-    events: { ...base.notifications.events },
-  };
-  if (Object.hasOwn(raw, 'notifications')) {
-    notifications = parseNotificationSettings(raw.notifications, notifications);
-  }
+  const sessionActionPrefs = field('sessionActionPrefs', copySessionActionPrefs(base.sessionActionPrefs), (value) =>
+    parseSessionActionPrefs(value, options),
+  );
+  const doneGroupFolded = field('doneGroupFolded', { ...base.doneGroupFolded }, (value) => parseDoneGroupFolded(value, options));
+  const notifications = field(
+    'notifications',
+    { ...base.notifications, events: { ...base.notifications.events } },
+    (value) => parseNotificationSettings(value, base.notifications, options),
+  );
 
   let subscriptions = base.subscriptions;
   if (Object.hasOwn(raw, 'subscriptions')) {
@@ -723,12 +722,9 @@ function parseSettingsObject(raw: unknown, base: Settings, options: ParseMode): 
     ? parseSessionProfiles(raw.sessionProfiles, base.sessionProfiles, options)
     : base.sessionProfiles;
 
-  const setupCheckAcknowledged = Object.hasOwn(raw, 'setupCheckAcknowledged')
-    ? raw.setupCheckAcknowledged
-    : base.setupCheckAcknowledged;
-  if (setupCheckAcknowledged !== undefined && typeof setupCheckAcknowledged !== 'boolean') {
-    throw new InvalidSettingsError('Invalid setupCheckAcknowledged');
-  }
+  const setupCheckAcknowledged = field('setupCheckAcknowledged', base.setupCheckAcknowledged, (value) =>
+    value === undefined ? undefined : parseBoolean(value, 'setupCheckAcknowledged'),
+  );
 
   return {
     lastTeam,
