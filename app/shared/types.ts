@@ -220,8 +220,61 @@ export interface PermissionRule {
 
 export type ActivePermissionRuleKind = Exclude<PermissionRuleKind, 'other'>;
 
-export function isActivePermissionRule<T extends { kind: PermissionRuleKind }>(rule: T): rule is T & { kind: ActivePermissionRuleKind } {
-  return rule.kind !== 'other';
+// Reject chaining, background jobs, pipes, expansion, escapes, redirects and newlines.
+export const UNSAFE_SHELL_RE = /[;&|$`\\<>\r\n]/;
+// Match a leading shell variable assignment such as FOO=1.
+export const ENV_ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
+// Split command strings on whitespace runs.
+export const WHITESPACE_RE = /\s+/;
+// Match a capitalized bare prose word that indicates a display title rather than a CLI program.
+const TITLE_WORD_RE = /^[A-Z]/;
+
+export const GIT_VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env']);
+const NETWORK_TITLE_PROTOCOLS = new Set([
+  'http', 'https', 'socks', 'socks4', 'socks5', 'socks5tcp', 'socks5udp', 'tcp', 'udp', 'ws', 'wss',
+]);
+
+function isGitProgramName(word: string): boolean {
+  const idx = word.lastIndexOf('/');
+  return (idx >= 0 ? word.slice(idx + 1) : word) === 'git';
+}
+
+export function isActiveExecutePattern(pattern: string): boolean {
+  const trimmed = pattern.trim();
+  if (!trimmed || UNSAFE_SHELL_RE.test(trimmed)) {
+    return false;
+  }
+  const words = trimmed.split(WHITESPACE_RE).filter((word) => word.length > 0);
+  const first = words[0];
+  if (first === undefined) {
+    return false;
+  }
+  if (!ENV_ASSIGNMENT_RE.test(first) && !first.includes('/') && TITLE_WORD_RE.test(first)) {
+    return false;
+  }
+  if (words[1] === 'network' && NETWORK_TITLE_PROTOCOLS.has(first.toLowerCase())) {
+    return false;
+  }
+  if (isGitProgramName(first)) {
+    let index = 1;
+    while (index < words.length && words[index]!.startsWith('-')) {
+      index += GIT_VALUE_OPTIONS.has(words[index]!) ? 2 : 1;
+    }
+    return index < words.length;
+  }
+  return true;
+}
+
+export function isActivePermissionRule<T extends { kind: PermissionRuleKind; pattern: string }>(
+  rule: T,
+): rule is T & { kind: ActivePermissionRuleKind } {
+  if (rule.kind === 'edit') {
+    return rule.pattern.trim().length > 0;
+  }
+  if (rule.kind === 'execute') {
+    return isActiveExecutePattern(rule.pattern);
+  }
+  return false;
 }
 
 export function agentOffersAllowAlways(options: ReadonlyArray<{ kind: string }>): boolean {

@@ -1,7 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  ENV_ASSIGNMENT_RE,
+  GIT_VALUE_OPTIONS,
   isActivePermissionRule,
+  UNSAFE_SHELL_RE,
+  WHITESPACE_RE,
   type ActivePermissionRuleKind,
   type PermissionRule,
   type PermissionRuleKind,
@@ -27,10 +31,6 @@ export interface PermissionRequestInfo {
   meta?: unknown;
 }
 
-// Reject chaining, background jobs, pipes, expansion, escapes, redirects and newlines.
-const UNSAFE_SHELL_RE = /[;&|$`\\<>\r\n]/;
-// Match a leading shell variable assignment such as FOO=1.
-const ENV_ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
 // Match python, python3 and versioned names such as python3.12.
 const PYTHON_RE = /^python[0-9.]*$/;
 // Match quotes, globs and grouping that the shell rewrites before it runs a command.
@@ -45,13 +45,10 @@ const EXACT_ONLY_COMMANDS = new Set([
 ]);
 const FILE_PATH_KEYS = ['file_path', 'path', 'TargetFile', 'AbsolutePath', 'filePath', 'move_path'];
 const FIND_ACTION_FLAGS = new Set(['-exec', '-execdir', '-ok', '-okdir', '-delete']);
-const GIT_VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env']);
 export const DEFAULT_PROTECTED_NAMES: readonly string[] = [
   '.git', '.claude', '.codex', '.gemini', '.opencode', '.agents', '.agent', '_agents', '_agent', '.aws',
   '.mcp.json', 'opencode.json', 'opencode.jsonc', '.cursor',
 ];
-// Split command strings on whitespace runs.
-const WHITESPACE_RE = /\s+/;
 // Escape regex metacharacters in literal glob segments.
 const REGEX_META_RE = /[.+^${}()|[\]\\]/g;
 

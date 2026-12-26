@@ -3,6 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  isActivePermissionRule,
+} from '../../shared/types.js';
+import {
   DEFAULT_PROTECTED_NAMES,
   matches,
   readProtectedNames,
@@ -319,6 +322,15 @@ describe('permission rules', () => {
     expect(savableRuleFor(fetchDocs)).toBeNull();
     expect(matches(makeRule({ repo: REPO, kind: 'other', pattern: 'Additional sandbox permissions' }), sandbox)).toBe(false);
     expect(matches(makeRule({ repo: REPO, kind: 'other', pattern: 'Fetch docs' }), fetchDocs)).toBe(false);
+  });
+
+  it('marks old title-based and unusable command rules as inactive', () => {
+    for (const pattern of ['MCP tool', 'Run command', 'List files', 'Read README', 'https network', 'git -C /work/demo']) {
+      expect(isActivePermissionRule(makeRule({ repo: REPO, kind: 'execute', pattern })), pattern).toBe(false);
+    }
+    for (const pattern of ['npm test', 'X=1 npm test', 'docker network', 'git status', '/usr/bin/env ls']) {
+      expect(isActivePermissionRule(makeRule({ repo: REPO, kind: 'execute', pattern })), pattern).toBe(true);
+    }
   });
 
   it('enforces repo scope', () => {

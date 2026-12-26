@@ -82,7 +82,15 @@ describe('SettingsView', () => {
     const initial = makeSettings({
       permissionRules: [
         { id: 'r-other', repo: '/work/demo', kind: 'other', pattern: 'Fetch docs', createdAt },
+        { id: 'r-mcp', repo: '/work/demo', kind: 'execute', pattern: 'MCP tool', createdAt },
+        { id: 'r-run', repo: '/work/demo', kind: 'execute', pattern: 'Run command', createdAt },
+        { id: 'r-list', repo: '/work/demo', kind: 'execute', pattern: 'List files', createdAt },
+        { id: 'r-net', repo: '/work/demo', kind: 'execute', pattern: 'https network', createdAt },
+        { id: 'r-git', repo: '/work/demo', kind: 'execute', pattern: 'git -C /work/demo', createdAt },
         { id: 'r-exec', repo: '/work/demo', kind: 'execute', pattern: 'npm test', createdAt },
+        { id: 'r-env', repo: '/work/demo', kind: 'execute', pattern: 'X=1 npm test', createdAt },
+        { id: 'r-docker', repo: '/work/demo', kind: 'execute', pattern: 'docker network', createdAt },
+        { id: 'r-git-ok', repo: '/work/demo', kind: 'execute', pattern: 'git status', createdAt },
       ],
     });
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
@@ -96,11 +104,24 @@ describe('SettingsView', () => {
     render(<SettingsView onClose={vi.fn()} />);
     openTab('Permissions');
 
-    expect(screen.getAllByText('Inactive')).toHaveLength(1);
-    const otherRow = screen.getByText('Fetch docs').closest('[data-rule-id]') as HTMLElement;
-    expect(otherRow.getAttribute('data-rule-id')).toBe('r-other');
-    expect(within(otherRow).getByText('Inactive')).toBeTruthy();
-    expect(within(otherRow).getByRole('button', { name: 'Delete rule Fetch docs' })).toBeTruthy();
+    expect(screen.getAllByText('Inactive')).toHaveLength(6);
+    for (const [id, pattern] of [
+      ['r-other', 'Fetch docs'],
+      ['r-mcp', 'MCP tool'],
+      ['r-run', 'Run command'],
+      ['r-list', 'List files'],
+      ['r-net', 'https network'],
+      ['r-git', 'git -C /work/demo'],
+    ] as const) {
+      const row = screen.getByText(pattern).closest('[data-rule-id]') as HTMLElement;
+      expect(row.getAttribute('data-rule-id')).toBe(id);
+      expect(within(row).getByText('Inactive')).toBeTruthy();
+      expect(within(row).getByRole('button', { name: `Delete rule ${pattern}` })).toBeTruthy();
+    }
+    for (const pattern of ['npm test', 'X=1 npm test', 'docker network', 'git status']) {
+      const row = screen.getByText(pattern).closest('[data-rule-id]') as HTMLElement;
+      expect(within(row).queryByText('Inactive')).toBeNull();
+    }
   });
 
   it('moves between tabs with the arrow keys', () => {
