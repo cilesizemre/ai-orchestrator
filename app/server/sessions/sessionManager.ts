@@ -1098,7 +1098,7 @@ export class SessionManager {
     const pending: { id: string; refs: WorktreeMergeRefs | null } = { id: crypto.randomUUID(), refs: null };
     this.mergePreviews.set(id, pending);
     try {
-      const checkout = await this.getMergeCheckout(id);
+      const { checkout } = await this.getMergeCheckout(id);
       const gitEnv = { ...this.resolveBaseEnv(), PATH: await this.getPathFn() };
       const preview = await previewWorktreeMerge(checkout, gitEnv);
       if (this.mergePreviews.get(id) !== pending) {
@@ -1130,7 +1130,8 @@ export class SessionManager {
     if (LIVE_STATUSES.has(meta.status) || Boolean(active?.starting) || this.opening.has(id)) {
       throw new Error('Wait for the session to finish before merging');
     }
-    return meta.checkout;
+    const owner: CheckoutOwner = { id: meta.id, title: meta.title };
+    return { owner, checkout: meta.checkout };
   }
 
   async mergeWorktree(id: string, previewId: string, requestId?: string): Promise<MergeWorktreeResult> {
@@ -1139,7 +1140,8 @@ export class SessionManager {
     }
     this.worktreeOps.add(id);
     try {
-      const checkout = await this.getMergeCheckout(id);
+      const { owner, checkout } = await this.getMergeCheckout(id);
+      const mainCheckoutKey = await canonicalizePath(checkout.repo);
       const preview = this.mergePreviews.get(id);
       if (!preview?.refs || preview.id !== previewId) {
         throw new Error('Open a new merge preview before confirming the merge');
@@ -1147,6 +1149,7 @@ export class SessionManager {
       if (this.mergingRepos.has(checkout.repo)) {
         throw new Error('A merge is already in progress for this repository');
       }
+      const releaseMainCheckout = this.claimCheckout(mainCheckoutKey, owner);
       this.mergePreviews.delete(id);
       this.mergingRepos.add(checkout.repo);
       let result: MergeWorktreeResult;
@@ -1155,6 +1158,7 @@ export class SessionManager {
         result = await gitMergeWorktree(checkout, gitEnv, preview.refs);
       } finally {
         this.mergingRepos.delete(checkout.repo);
+        releaseMainCheckout();
       }
 
       if (result.ok && 'commit' in result) {

@@ -575,6 +575,80 @@ describe('worktree merge and remove over WS and SessionManager', () => {
     }
   });
 
+  it('refuses worktree.merge while another session runs a turn in the main checkout', async () => {
+    const server = await startServer({
+      dataDir,
+      aiHome,
+      rootsFile,
+      baseEnv: {
+        ...process.env,
+        AI_ORCHESTRATOR_FAKE_AGENT: path.join(scenariosDir, 'permission.json'),
+      },
+    });
+
+    try {
+      const { ws, waitForEvent } = await connectWs(server.port, server.token);
+      const startWaitingSession = async (requestId: string, choice: Extract<ClientCommand, { type: 'session.create' }>['choice']) => {
+        ws.send(JSON.stringify({
+          type: 'session.create', requestId, repo: repoDir, choice, team: AGY_TEAM, prompt: 'Run echo recorded',
+        } satisfies ClientCommand));
+        const created = await waitForEvent(
+          (e): e is Extract<ServerEvent, { type: 'session.updated' }> =>
+            e.type === 'session.updated' && e.requestId === requestId,
+        );
+        const permission = await waitForEvent(
+          (e): e is Extract<ServerEvent, { type: 'permission.request' }> =>
+            e.type === 'permission.request' && e.sessionId === created.session.id,
+        );
+        return { session: created.session, permissionId: permission.permissionId };
+      };
+      const finishTurn = async (sessionId: string, permissionId: string) => {
+        ws.send(JSON.stringify({
+          type: 'permission.answer', requestId: `answer-${sessionId}`, sessionId, permissionId, optionId: 'allow',
+        } satisfies ClientCommand));
+        await waitForEvent(
+          (e): e is Extract<ServerEvent, { type: 'session.updated' }> =>
+            e.type === 'session.updated' && e.session.id === sessionId && e.session.status === 'idle',
+        );
+      };
+
+      const worktreeSession = await startWaitingSession('req-worktree', { kind: 'worktree', slug: 'busy-main' });
+      await finishTurn(worktreeSession.session.id, worktreeSession.permissionId);
+      const checkout = worktreeSession.session.checkout;
+      if (checkout.kind !== 'worktree') throw new Error('Expected a worktree checkout');
+      await commitFile(checkout.path, 'busy.txt', 'from worktree\n', 'worktree commit');
+      const previewId = getPreviewId(await fetchMergePreview(server, worktreeSession.session.id));
+
+      const mainSession = await startWaitingSession('req-main', { kind: 'current' });
+      const headBefore = (await runGit(['rev-parse', 'HEAD'], repoDir)).trim();
+      ws.send(JSON.stringify({
+        type: 'worktree.merge', requestId: 'req-merge-busy', sessionId: worktreeSession.session.id, previewId,
+      } satisfies ClientCommand));
+      const busy = await waitForEvent(
+        (e): e is Extract<ServerEvent, { type: 'command.error' }> =>
+          e.type === 'command.error' && e.requestId === 'req-merge-busy',
+      );
+      expect(busy.message).toMatch(/Checkout is already in use by live session/);
+      expect((await runGit(['rev-parse', 'HEAD'], repoDir)).trim()).toBe(headBefore);
+      expect(await pathExists(path.join(repoDir, 'busy.txt'))).toBe(false);
+
+      await finishTurn(mainSession.session.id, mainSession.permissionId);
+      ws.send(JSON.stringify({
+        type: 'worktree.merge', requestId: 'req-merge-free', sessionId: worktreeSession.session.id, previewId,
+      } satisfies ClientCommand));
+      const merged = await waitForEvent(
+        (e): e is Extract<ServerEvent, { type: 'worktree.result' }> =>
+          e.type === 'worktree.result' && e.requestId === 'req-merge-free',
+      );
+      expect(merged).toMatchObject({ ok: true, action: 'merge' });
+      expect(await fs.readFile(path.join(repoDir, 'busy.txt'), 'utf8')).toBe('from worktree\n');
+
+      ws.close();
+    } finally {
+      await server.close();
+    }
+  }, 15_000);
+
   it('reports merge conflicts via worktree.result and refuses removing an unmerged branch via WS', async () => {
     const server = await startServer({
       dataDir,
