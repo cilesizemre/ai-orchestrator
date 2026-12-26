@@ -28,6 +28,7 @@ interface LockContent {
 }
 
 const TAKEOVER_ATTEMPTS = 3;
+const TAKEOVER_SUFFIX = '.takeover';
 
 function isProcessAlive(pid: number): boolean {
   try {
@@ -73,18 +74,42 @@ async function releaseLock(lockPath: string, token: string): Promise<void> {
   }
 }
 
+async function readHolderUnlessAlive(lockPath: string, filePath: string): Promise<LockContent | null> {
+  const holder = await readLock(filePath);
+  if (holder && isProcessAlive(holder.pid)) {
+    throw new ServerLockError(lockPath, holder.pid);
+  }
+  return holder;
+}
+
+async function clearDeadTakeover(lockPath: string, takeoverPath: string): Promise<void> {
+  if (await readHolderUnlessAlive(lockPath, takeoverPath)) {
+    await fs.rm(takeoverPath, { force: true });
+  }
+}
+
+async function takeOverStaleLock(lockPath: string, content: LockContent): Promise<boolean> {
+  const takeoverPath = `${lockPath}${TAKEOVER_SUFFIX}`;
+  if (!(await placeLock(takeoverPath, content))) {
+    await clearDeadTakeover(lockPath, takeoverPath);
+    return false;
+  }
+  try {
+    await readHolderUnlessAlive(lockPath, lockPath);
+    await fs.rm(lockPath, { force: true });
+    return await placeLock(lockPath, content);
+  } finally {
+    await releaseLock(takeoverPath, content.token);
+  }
+}
+
 export async function acquireServerLock(dataDir: string): Promise<ServerLock> {
   const lockPath = path.join(dataDir, SERVER_LOCK_FILE);
   const content: LockContent = { pid: process.pid, token: crypto.randomUUID() };
   for (let attempt = 0; attempt < TAKEOVER_ATTEMPTS; attempt += 1) {
-    if (await placeLock(lockPath, content)) {
+    if ((await placeLock(lockPath, content)) || (await takeOverStaleLock(lockPath, content))) {
       return { release: () => releaseLock(lockPath, content.token) };
     }
-    const holder = await readLock(lockPath);
-    if (holder && isProcessAlive(holder.pid)) {
-      throw new ServerLockError(lockPath, holder.pid);
-    }
-    await fs.rm(lockPath, { force: true });
   }
   throw new Error(`Could not take the server lock at ${lockPath}`);
 }

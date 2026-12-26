@@ -2,9 +2,9 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { startServer, type RunningServer } from '../../server/index.js';
-import { SERVER_LOCK_FILE, ServerLockError } from '../../server/serverLock.js';
+import { acquireServerLock, SERVER_LOCK_FILE, ServerLockError, type ServerLock } from '../../server/serverLock.js';
 
 describe('server data folder lock', () => {
   const dirs: string[] = [];
@@ -71,5 +71,37 @@ describe('server data folder lock', () => {
     const lock = JSON.parse(await fs.readFile(lockPath, 'utf8'));
     expect(lock.pid).toBe(process.pid);
     expect(lock.token).not.toBe('old');
+  });
+
+  it('lets only one of several concurrent starts take over a stale lock', async () => {
+    const dataDir = await makeDir('ai-orch-lock-race-');
+    const gone = spawnSync('/usr/bin/true');
+    expect(gone.pid).toBeGreaterThan(0);
+    const lockPath = path.join(dataDir, SERVER_LOCK_FILE);
+    await fs.writeFile(lockPath, JSON.stringify({ pid: gone.pid, token: 'old' }), 'utf8');
+    const realRm = fs.rm.bind(fs);
+    let lockRemovals = 0;
+    const rmSpy = vi.spyOn(fs, 'rm').mockImplementation(async (target, options) => {
+      if (target === lockPath) {
+        lockRemovals += 1;
+        await new Promise((resolve) => setTimeout(resolve, lockRemovals * 20));
+      }
+      return realRm(target, options);
+    });
+
+    try {
+      const results = await Promise.allSettled([1, 2, 3, 4].map(() => acquireServerLock(dataDir)));
+      const winners = results.filter((result): result is PromiseFulfilledResult<ServerLock> => result.status === 'fulfilled');
+      const losers = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected');
+
+      expect(winners).toHaveLength(1);
+      for (const loser of losers) {
+        expect(loser.reason).toBeInstanceOf(ServerLockError);
+      }
+      await winners[0]!.value.release();
+    } finally {
+      rmSpy.mockRestore();
+    }
+    expect(await fs.readdir(dataDir)).toEqual([]);
   });
 });
