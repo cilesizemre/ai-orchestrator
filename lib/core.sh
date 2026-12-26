@@ -219,10 +219,7 @@ load_implementer_routes() {
   export -n SUBSCRIPTION_SETTINGS SUBSCRIPTION_ACCOUNTS O_NOTES O_REPORT O_MODELS O_SESSION A_EFFORT_NOTE
   need_jq
   IMPLEMENTER_ROUTES=$(subscription_routes_validate "$AI_IMPL_ROUTES_JSON") || return 2
-  # shellcheck disable=SC2016
-  entries=$(jq -r '.routes[] | select(.maxEffort != null)
-    | "\(.backend)\(if .subscriptionId then "@" + .subscriptionId else "" end):\(.maxEffort)\(if .allowFixed then "+fixed" else "" end)"
-  ' <<< "$IMPLEMENTER_ROUTES") || return 2
+  entries=$(route_limits "$IMPLEMENTER_ROUTES") || return 2
   while IFS= read -r entry; do
     [ -z "$entry" ] || LIMITS_ENTRIES+=("$entry")
   done <<< "$entries"

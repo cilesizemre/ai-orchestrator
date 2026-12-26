@@ -208,6 +208,26 @@ test_account_ai_legacy_launch_ignores_inherited_account_selection() {
   ' "$ACCOUNT_AI_LAUNCH" >/dev/null || fail "legacy launch picked inherited account"
 }
 
+test_account_ai_named_chain_shows_every_effort_limit() {
+  account_ai_setup
+  local args=(--coordinator agy --implementor 'deepseek@work:high+fixed,deepseek@personal:medium,codex@codex-work:medium,agy:low')
+  account_ai "${args[@]}" --dry-run
+  grep -qxF 'limits deepseek@work high (fixed-effort models allowed), deepseek@personal medium, codex@codex-work medium, agy low' "$TEST_TMP/out" ||
+    fail "named chain limits line: $(cat "$TEST_TMP/out")"
+  grep -qx 'env AI_IMPL_LIMITS=agy:low' "$TEST_TMP/out" || fail "named chain lost bare route limits: $(cat "$TEST_TMP/out")"
+  account_ai "${args[@]}" --dry-run --json
+  jq -e '
+    .limits == ["deepseek@work:high+fixed","deepseek@personal:medium","codex@codex-work:medium","agy:low"]
+    and .exports.AI_IMPL_LIMITS == "agy:low"
+  ' "$TEST_TMP/out" >/dev/null || fail "named chain JSON limits: $(jq -c '{limits, exports}' "$TEST_TMP/out")"
+
+  args=(--coordinator agy --implementor 'deepseek@work,agy')
+  account_ai "${args[@]}" --dry-run
+  if grep -q '^limits ' "$TEST_TMP/out"; then fail "unexpected limits line: $(cat "$TEST_TMP/out")"; fi
+  account_ai "${args[@]}" --dry-run --json
+  jq -e '.limits == [] and .exports.AI_IMPL_LIMITS == ""' "$TEST_TMP/out" >/dev/null || fail "uncapped named chain JSON limits"
+}
+
 test_account_ai_prelaunch_failure_hides_private_output_and_stops() {
   account_ai_setup
   local file="$AI_ORCHESTRATOR_DATA_DIR/settings.json"

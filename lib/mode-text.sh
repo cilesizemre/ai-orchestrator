@@ -18,9 +18,8 @@ mode_role_text() {
   echo "Implementers, in order: ${chain:-(none)}."
   if [ -n "$routes" ]; then
     pick="BACKEND[@ACCOUNT]:MODEL:EFFORT"
-    limits=$(jq -r '[.routes[] | select(.maxEffort != null) |
-      .backend + (if .subscriptionId == null then "" else "@" + .subscriptionId end)
-      + ":" + .maxEffort + (if .allowFixed then "+fixed" else "" end)] | join(", ")' <<< "$routes")
+    limits=$(route_limits "$routes" | paste -sd, -)
+    limits=${limits//,/, }
   elif [ -n "${AI_IMPL_LIMITS:-}" ] && limits_parse "$AI_IMPL_LIMITS" 2>/dev/null; then
     limits=$(limits_format)
   fi

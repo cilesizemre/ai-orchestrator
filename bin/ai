@@ -653,6 +653,20 @@ csv_json() {
   json_list ${items[@]+"${items[@]}"}
 }
 
+plan_limits() {
+  if [ -n "$NAMED_ROUTES" ]; then
+    route_limits "$NAMED_ROUTES" | paste -sd, -
+  else
+    printf '%s\n' "$AI_IMPL_LIMITS"
+  fi
+}
+
+plan_limits_text() {
+  # shellcheck disable=SC2034
+  IFS=, read -r -a LIMITS_ENTRIES <<< "$(plan_limits)"
+  limits_format
+}
+
 plan_exports_json() {
   local name pairs=()
   for name in "${EXPORTS[@]}"; do pairs+=( "$name=${!name}" ); done
@@ -728,7 +742,7 @@ print_plan_json() {
     --arg effort "$AI_COORDINATOR_EFFORT" \
     --arg mode "$COORD_MODE" \
     --argjson chain "$(csv_json "$AI_IMPL_CHAIN")" \
-    --argjson limits "$(csv_json "$AI_IMPL_LIMITS")" \
+    --argjson limits "$(csv_json "$(plan_limits)")" \
     --argjson routes "$(plan_routes_json)" \
     --argjson exports "$(plan_exports_json "$@")" \
     --argjson unset "$(json_list ${PLAN_UNSET[@]+"${PLAN_UNSET[@]}"})" \
@@ -781,11 +795,12 @@ print_profile() {
 }
 
 print_plan() {
-  local name arg
+  local name arg limits
   print_profile
   for name in "${EXPORTS[@]}"; do printf 'env %s=%s\n' "$name" "${!name}"; done
   for name in "$@"; do printf 'env %s=%s\n' "${name%%=*}" "${name#*=}"; done
-  if [ -n "$AI_IMPL_LIMITS" ] && limits_parse "$AI_IMPL_LIMITS"; then printf 'limits %s\n' "$(limits_format)"; fi
+  limits=$(plan_limits_text)
+  if [ -n "$limits" ]; then printf 'limits %s\n' "$limits"; fi
   echo 'routes:'
   route_lines "$AI_IMPL_CHAIN" "$NAMED_ROUTES" | sed 's/^/  /'
   for arg in "${ARGV[@]}"; do printf 'arg %q\n' "$arg"; done

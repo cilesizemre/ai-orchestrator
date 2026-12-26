@@ -12,6 +12,12 @@ route_targets() {
   fi
 }
 
+route_limits() {
+  jq -r '.routes[] | select(.maxEffort != null)
+    | .backend + (if .subscriptionId == null then "" else "@" + .subscriptionId end)
+      + ":" + .maxEffort + (if .allowFixed then "+fixed" else "" end)' <<< "$1"
+}
+
 route_lines() {
   local target
   while IFS= read -r target; do
