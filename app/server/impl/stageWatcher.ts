@@ -104,17 +104,22 @@ export class StageWatcher {
     this.ownershipLog = options.ownershipLogPath ? new EventLog(options.ownershipLogPath) : null;
   }
 
-  async loadOwnership(): Promise<void> {
+  async loadOwnership(existingSessionIds?: ReadonlySet<string>): Promise<void> {
     if (!this.ownershipLog) return;
     for await (const event of this.ownershipLog.read()) {
       const link = stageLinkFromPayload(event.payload);
       const sessionId = (event.payload as { sessionId?: unknown } | null)?.sessionId;
-      if (event.kind === 'stage.linked' && link && typeof sessionId === 'string') {
-        const previous = this.ownership.get(link.stageId);
-        if (!previous || previous.sessionId === sessionId) {
-          this.ownership.set(link.stageId, { ...link, sessionId });
-        }
+      if (!link || typeof sessionId !== 'string') continue;
+      const previous = this.ownership.get(link.stageId);
+      if (event.kind === 'stage.linked' && (!previous || previous.sessionId === sessionId)) {
+        this.ownership.set(link.stageId, { ...link, sessionId });
+      } else if (event.kind === 'stage.released' && previous?.sessionId === sessionId) {
+        this.ownership.delete(link.stageId);
       }
+    }
+    if (!existingSessionIds) return;
+    for (const owner of [...this.ownership.values()]) {
+      if (!existingSessionIds.has(owner.sessionId)) this.releaseOwnership(owner);
     }
   }
 
@@ -154,6 +159,9 @@ export class StageWatcher {
     this.sessions.delete(sessionId);
     for (const [stageId, watch] of this.watched) {
       if (watch.session.id === sessionId) this.watched.delete(stageId);
+    }
+    for (const owner of [...this.ownership.values()]) {
+      if (owner.sessionId === sessionId) this.releaseOwnership(owner);
     }
     this.scheduleTick();
   }
@@ -269,6 +277,11 @@ export class StageWatcher {
     try {
       this.options.onLink?.(owner.sessionId, { stageId: owner.stageId, toolCallId: owner.toolCallId });
     } catch {}
+  }
+
+  private releaseOwnership(owner: OwnedStage): void {
+    this.ownershipLog?.append({ dir: 'app', kind: 'stage.released', payload: owner });
+    this.ownership.delete(owner.stageId);
   }
 
   private claim(session: SessionWatch, stageId: string, candidate: string | null, restored: boolean): StageWatch | null {

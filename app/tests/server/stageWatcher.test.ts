@@ -342,6 +342,61 @@ describe('StageWatcher', () => {
     expect(createNotificationTracker().evaluate(replayed[0]!, settings)).toBeNull();
   });
 
+  async function keptStageFixture(stageId: string) {
+    const stateRoot = await makeTempDir('ai-orch-state-');
+    const dataDir = await makeTempDir('ai-orch-data-');
+    const repo = await makeTempDir('ai-orch-repo-');
+    const stageDir = path.join(stateRoot, stageId);
+    await fs.cp(path.join(FIXTURES, 'kept'), stageDir, { recursive: true });
+    await fs.writeFile(path.join(stageDir, 'repo'), repo);
+    const ownershipLogPath = path.join(dataDir, 'stage-owners.jsonl');
+    const openWatcher = () => {
+      const watcher = new StageWatcher({ stateRoot, ownershipLogPath, pollIntervalMs: 25, onUpdate: () => {} });
+      cleanups.push(() => watcher.close());
+      return watcher;
+    };
+    return { repo, openWatcher };
+  }
+
+  it('releases the stages of a deleted session so another session can take them, also after a restart', async () => {
+    const stageId = 'kept-after-delete';
+    const { repo, openWatcher } = await keptStageFixture(stageId);
+    const link = { stageId, toolCallId: null };
+    const first = openWatcher();
+    expect((await first.restoreStage('a', repo, null, link))?.status).toBe('kept');
+    expect(await first.restoreStage('b', repo, null, link)).toBeNull();
+
+    first.forgetSession('a');
+    expect(first.getSessionId(stageId)).toBeNull();
+    expect((await first.restoreStage('b', repo, null, link))?.status).toBe('kept');
+    expect(first.getSessionId(stageId)).toBe('b');
+    first.close();
+
+    const reloaded = openWatcher();
+    await reloaded.loadOwnership();
+    expect(reloaded.getSessionId(stageId)).toBe('b');
+    expect(await reloaded.restoreStage('a', repo, null, link)).toBeNull();
+  });
+
+  it('releases stages owned by sessions that no longer exist when ownership loads', async () => {
+    const stageId = 'kept-after-missing-session';
+    const { repo, openWatcher } = await keptStageFixture(stageId);
+    const link = { stageId, toolCallId: null };
+    const first = openWatcher();
+    expect((await first.restoreStage('gone', repo, null, link))?.status).toBe('kept');
+    first.close();
+
+    const restarted = openWatcher();
+    await restarted.loadOwnership(new Set(['b']));
+    expect(restarted.getSessionId(stageId)).toBeNull();
+    expect((await restarted.restoreStage('b', repo, null, link))?.status).toBe('kept');
+    restarted.close();
+
+    const reloaded = openWatcher();
+    await reloaded.loadOwnership();
+    expect(reloaded.getSessionId(stageId)).toBe('b');
+  });
+
   it.each([
     ['publish', 'resolved-publish', 'ok'],
     ['discard', 'resolved-discard', 'discarded'],

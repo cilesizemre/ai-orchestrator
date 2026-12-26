@@ -377,7 +377,7 @@ async function startLockedServer(opts: StartServerOptions, serverLock: ServerLoc
     onLink: (id, link) => sessionManager.recordExternalEvent(id, 'stage.linked', { ...link }),
     onUpdate: (event) => sessionManager.emitExternalEvent(event),
   });
-  await stageWatcher.loadOwnership();
+  await stageWatcher.loadOwnership(new Set((await sessionStore.list()).map((meta) => meta.id)));
   const planWatcher = new PlanWatcher({
     onUpdate: (event) => sessionManager.emitExternalEvent(event),
   });
