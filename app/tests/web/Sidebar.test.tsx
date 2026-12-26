@@ -233,6 +233,7 @@ describe('Sidebar', () => {
       fireEvent(within(details).getByTestId('quota-provider-agy'), toggle('closed'));
       fireEvent.keyDown(window, { key: 'Escape' });
       expect(hidePopover).toHaveBeenCalledTimes(1);
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: /View limits/i }));
       expect(stopTurn).not.toHaveBeenCalled();
     } finally {
       removeBase();

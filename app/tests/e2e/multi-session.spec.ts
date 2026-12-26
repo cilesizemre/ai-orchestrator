@@ -168,15 +168,6 @@ test('runs two sessions at once, groups them by repo, keeps each chat, and shows
     const deepseek = details.getByTestId('quota-provider-deepseek');
     await deepseek.locator('summary').click();
     await expect(deepseek.getByText(/no live quota \(paid per token\)/i)).toBeVisible();
-    const reachedWindow = await details.evaluate((element) => {
-      let received = false;
-      const onEscape = () => { received = true; };
-      window.addEventListener('keydown', onEscape);
-      element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      window.removeEventListener('keydown', onEscape);
-      return received;
-    });
-    expect(reachedWindow).toBe(false);
     await win.keyboard.press('Escape');
     await expect(details).toBeHidden();
     await expect(viewLimits).toBeFocused();
@@ -222,6 +213,14 @@ test('runs two sessions at once, groups them by repo, keeps each chat, and shows
     await expect(win.locator('main header')).toContainText('Alpha task');
     await expect(win.getByRole('button', { name: 'Allow', exact: true })).toBeVisible();
     await expect(win.getByText('Command ran and printed recorded.')).toHaveCount(0);
+
+    await viewLimits.click();
+    await expect(details).toBeVisible();
+    await win.keyboard.press('Escape');
+    await expect(details).toBeHidden();
+    await expect(viewLimits).toBeFocused();
+    await expect(win.getByRole('button', { name: 'Allow', exact: true })).toBeVisible();
+    await expect(alphaDot).toHaveAttribute('data-status', 'waiting');
 
     await betaItem.click();
     await expect(win.locator('main header')).toContainText('Beta task');

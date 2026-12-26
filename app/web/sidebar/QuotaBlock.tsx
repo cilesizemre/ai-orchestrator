@@ -335,15 +335,20 @@ export function QuotaBlock() {
   const quota = useAppStore((state) => state.quota);
   const id = useId();
   const titleId = `${id}-title`;
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const detailsRef = useRef<HTMLElement>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
-  useEscapeLayer(() => detailsRef.current?.hidePopover(), { enabled: detailsOpen });
+  useEscapeLayer(() => {
+    detailsRef.current?.hidePopover();
+    triggerRef.current?.focus();
+  }, { enabled: detailsOpen });
   const plans = quota ? quotaPlans(quota) : [];
   const summary = quota ? quotaSummary(plans) : { text: 'Checking quota...', warning: false };
 
   return (
     <section aria-label="Quota" data-testid="quota-block" className="sidebar-quota shrink-0 border-t border-line px-2.5 py-2">
       <button
+        ref={triggerRef}
         type="button"
         popoverTarget={id}
         aria-controls={id}
