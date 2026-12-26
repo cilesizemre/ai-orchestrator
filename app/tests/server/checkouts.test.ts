@@ -419,7 +419,7 @@ describe('preflight', () => {
       getPath: async () => binDir,
       baseEnv: { HOME: fakeHome },
     });
-    expect(missingAgy).toMatchObject({ ok: false, fix: 'agy acp --login' });
+    expect(missingAgy).toEqual({ ok: false, problem: 'agy CLI not found on PATH. Install the Antigravity CLI, then try again.' });
 
     const agyScript = path.join(binDir, 'agy');
     await fs.writeFile(
@@ -465,5 +465,31 @@ describe('preflight', () => {
     } finally {
       await server.close();
     }
+  });
+
+  async function preflightAgyStub(script: string, timeoutMs?: number) {
+    const agyScript = path.join(binDir, 'agy');
+    await fs.writeFile(agyScript, `#!/bin/sh\n${script}\n`, { encoding: 'utf8', mode: 0o755 });
+    await fs.chmod(agyScript, 0o755);
+    return preflight(agy, {
+      getPath: async () => binDir,
+      baseEnv: { HOME: fakeHome },
+      ...(timeoutMs === undefined ? {} : { timeoutMs }),
+    });
+  }
+
+  it('asks for an agy login only when agy says it is not logged in', async () => {
+    const notLoggedIn = { ok: false, problem: 'agy is not logged in', fix: 'agy acp --login' };
+    expect(await preflightAgyStub(`echo 'Error: login required' >&2\nexit 1`)).toEqual(notLoggedIn);
+    expect(await preflightAgyStub(`echo '{"status":"ERROR"}'`)).toEqual(notLoggedIn);
+  });
+
+  it('says the agy login could not be checked when agy fails for another reason', async () => {
+    expect(await preflightAgyStub(`echo 'connecting' >&2\necho 'network unreachable' >&2\necho >&2\nexit 1`)).toEqual({
+      ok: false,
+      problem: 'Could not check the agy login: network unreachable',
+    });
+    expect(await preflightAgyStub('echo not json')).toEqual({ ok: false, problem: 'Could not check the agy login' });
+    expect(await preflightAgyStub('exec /bin/sleep 5', 200)).toEqual({ ok: false, problem: 'Could not check the agy login' });
   });
 });

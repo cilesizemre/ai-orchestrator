@@ -30,6 +30,7 @@ export interface PreflightOptions {
 const DEFAULT_TIMEOUT_MS = 15_000;
 // Match agy authentication failure phrases in CLI output.
 const AGY_AUTH_REQUIRED_RE = /authentication required|not logged in|login required/i;
+const AGY_NOT_LOGGED_IN: PreflightResult = { ok: false, problem: 'agy is not logged in', fix: 'agy acp --login' };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -84,14 +85,28 @@ function runCommand(
   });
 }
 
+function agyUsageStatus(stdout: string): string | null {
+  try {
+    const parsed: unknown = JSON.parse(stdout.trim());
+    return isRecord(parsed) && typeof parsed.status === 'string' ? parsed.status : null;
+  } catch {
+    return null;
+  }
+}
+
+function lastNonEmptyLine(text: string): string | null {
+  return text.split('\n').map((line) => line.trim()).filter(Boolean).at(-1) ?? null;
+}
+
+function agyLoginUnchecked(stderr: string): PreflightResult {
+  const detail = lastNonEmptyLine(stderr);
+  return { ok: false, problem: detail ? `Could not check the agy login: ${detail}` : 'Could not check the agy login' };
+}
+
 async function preflightAgy(ctx: PreflightContext): Promise<PreflightResult> {
   const agyBin = await findExecutableOnPath('agy', ctx.resolvedPath);
   if (!agyBin) {
-    return {
-      ok: false,
-      problem: 'agy CLI not found on PATH',
-      fix: 'agy acp --login',
-    };
+    return { ok: false, problem: 'agy CLI not found on PATH. Install the Antigravity CLI, then try again.' };
   }
 
   const res = await runCommand(agyBin, ['-p', '/usage', '--output-format', 'json', '--print-timeout', '10s'], {
@@ -102,28 +117,17 @@ async function preflightAgy(ctx: PreflightContext): Promise<PreflightResult> {
 
   const combined = `${res.stdout}\n${res.stderr}`;
   if (AGY_AUTH_REQUIRED_RE.test(combined)) {
-    return {
-      ok: false,
-      problem: 'agy is not logged in',
-      fix: 'agy acp --login',
-    };
+    return AGY_NOT_LOGGED_IN;
   }
 
-  if (res.ok) {
-    try {
-      const parsed: unknown = JSON.parse(res.stdout.trim());
-      if (isRecord(parsed) && parsed.status === 'SUCCESS') {
-        return { ok: true };
-      }
-    } catch {
-    }
+  const status = res.ok ? agyUsageStatus(res.stdout) : null;
+  if (status === 'SUCCESS') {
+    return { ok: true };
   }
-
-  return {
-    ok: false,
-    problem: 'agy is not logged in',
-    fix: 'agy acp --login',
-  };
+  if (status !== null) {
+    return AGY_NOT_LOGGED_IN;
+  }
+  return agyLoginUnchecked(res.stderr);
 }
 
 async function preflightCodex(ctx: PreflightContext, opts?: PreflightOptions): Promise<PreflightResult> {
@@ -147,9 +151,13 @@ async function preflightCodex(ctx: PreflightContext, opts?: PreflightOptions): P
   return { ok: false, problem: 'Codex requires your ChatGPT account', fix };
 }
 
+export function preflightFailureMessage(result: { problem: string; fix?: string }): string {
+  return result.fix ? `${result.problem}. Fix: ${result.fix}` : result.problem;
+}
+
 export async function preflight(sub: CoordinatorSubscription, opts?: PreflightOptions): Promise<PreflightResult> {
   if (!isActiveCoordinator(sub.backend)) {
-    return { ok: false, problem: 'This coordinator is unavailable in this release', fix: 'Select Codex or Antigravity in Settings.' };
+    return { ok: false, problem: 'This coordinator is unavailable in this release. Select Codex or Antigravity in Settings.' };
   }
   const baseEnv = opts?.baseEnv ?? process.env;
   if (baseEnv.AI_ORCHESTRATOR_FAKE_AGENT) {

@@ -29,7 +29,7 @@ import {
 } from '../../shared/types.js';
 import type { ContentBlock } from '@agentclientprotocol/sdk';
 import { configureCoordinatorSession } from '../acp/sessionConfiguration.js';
-import { preflight } from '../acp/preflight.js';
+import { preflight, preflightFailureMessage } from '../acp/preflight.js';
 import { AcpClient, type ClientHandlers, type ExitInfo, type PermissionAnswer, type StartOptions } from '../acp/acpClient.js';
 import { buildLaunch } from '../acp/launchers.js';
 import { createActivityProjection, createStageReferenceProjection } from '../activity/activity.js';
@@ -618,7 +618,7 @@ export class SessionManager {
       this.assertRunning();
       if (nextTeam.coordinator.backend === 'codex') {
         const ready = await preflight({ ...nextSubscription, backend: 'codex' }, { getPath: async () => nextPath, baseEnv: nextBaseEnv });
-        if (!ready.ok) throw new Error(`${ready.problem}. Fix: ${ready.fix}`);
+        if (!ready.ok) throw new Error(preflightFailureMessage(ready));
       }
 
       this.assertRunning();
@@ -855,7 +855,7 @@ export class SessionManager {
         assertStillOpening(active);
         if (meta.team.coordinator.backend === 'codex') {
           const ready = await preflight({ ...subscription, backend: 'codex' }, { getPath: async () => resolvedPath, baseEnv });
-          if (!ready.ok) throw new Error(`${ready.problem}. Fix: ${ready.fix}`);
+          if (!ready.ok) throw new Error(preflightFailureMessage(ready));
           assertStillOpening(active);
         }
         const launchSpec = buildLaunch({

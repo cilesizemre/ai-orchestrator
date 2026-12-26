@@ -612,9 +612,11 @@ export function NewSession({ rightOpen, onToggleRight, onSessionCreated, onTeamP
             >
               <div className="min-w-0 flex-1">
                 <div className="font-medium text-warn">{preflightState.problem}</div>
-                <div className="mt-0.5 text-[12px] text-muted">
-                  Fix: <code className="break-all rounded bg-panel2 px-1.5 py-0.5 font-mono text-text">{preflightState.fix}</code>
-                </div>
+                {preflightState.fix && (
+                  <div className="mt-0.5 text-[12px] text-muted">
+                    Fix: <code className="break-all rounded bg-panel2 px-1.5 py-0.5 font-mono text-text">{preflightState.fix}</code>
+                  </div>
+                )}
               </div>
               <button
                 type="button"

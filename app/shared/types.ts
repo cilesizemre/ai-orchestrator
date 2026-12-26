@@ -90,7 +90,7 @@ export interface RepoInfo {
 
 export type PreflightResult =
   | { ok: true }
-  | { ok: false; problem: string; fix: string };
+  | { ok: false; problem: string; fix?: string };
 
 export type SessionStatus = 'starting' | 'running' | 'waiting' | 'idle' | 'disconnected' | 'error';
 
