@@ -62,6 +62,14 @@ const agySubscription = subscription({
   env: {},
 });
 
+function agentRunning(scenarioPath: string): Promise<boolean> {
+  return execFileAsync('pgrep', ['-f', scenarioPath]).then(() => true, () => false);
+}
+
+async function stopLeftoverAgents(scenarioPath: string): Promise<void> {
+  await execFileAsync('pkill', ['-KILL', '-f', scenarioPath]).catch(() => {});
+}
+
 async function readLines(filePath: string): Promise<string[]> {
   try {
     const text = await fs.readFile(filePath, 'utf8');
@@ -209,7 +217,7 @@ describe('SessionManager', () => {
   function makeManager(
     store: SessionStore,
     scenarioPath: string,
-    opts?: { aiHome?: string; planWatcher?: PlanWatcher; getSubscriptions?: () => Promise<Subscription[]> },
+    opts?: { aiHome?: string; planWatcher?: PlanWatcher; getSubscriptions?: () => Promise<Subscription[]>; agentStartupTimeoutMs?: number },
   ): SessionManager {
     const testPath = `${binDir}${path.delimiter}${process.env.PATH ?? '/usr/bin:/bin'}`;
     const manager = new SessionManager({
@@ -223,6 +231,7 @@ describe('SessionManager', () => {
       },
       getSubscriptions: opts?.getSubscriptions ?? (async () => subscriptions),
       planWatcher: opts?.planWatcher,
+      ...(opts?.agentStartupTimeoutMs !== undefined ? { agentStartupTimeoutMs: opts.agentStartupTimeoutMs } : {}),
     });
     managers.push(manager);
     return manager;
@@ -349,6 +358,115 @@ describe('SessionManager', () => {
       await creating;
       delayedStart.mockRestore();
     }
+  });
+
+  describe('with an agent that never answers startup', () => {
+    let scenarioPath: string;
+    let helloScenario: Record<string, unknown>;
+
+    beforeEach(async () => {
+      scenarioPath = path.join(tempDir, `hanging-${crypto.randomUUID()}.json`);
+      helloScenario = JSON.parse(await fs.readFile(path.join(scenariosDir, 'hello.json'), 'utf8'));
+    });
+
+    afterEach(async () => {
+      await stopLeftoverAgents(scenarioPath);
+    });
+
+    async function writeScenario(hangOn?: 'initialize' | 'session/new' | 'session/load'): Promise<void> {
+      await fs.writeFile(scenarioPath, JSON.stringify(hangOn ? { ...helloScenario, hangOn } : helloScenario));
+    }
+
+    async function startHangingCreate(manager: SessionManager, store: SessionStore) {
+      await writeScenario('initialize');
+      const creating = manager.create({ repo: repoDir, choice: { kind: 'current' }, team: agyTeam, prompt: 'Hello' })
+        .then(() => 'created', (err: Error) => err.message);
+      const id = await vi.waitFor(async () => {
+        const [session] = await store.list();
+        expect(session?.status).toBe('starting');
+        expect(await agentRunning(scenarioPath)).toBe(true);
+        return session!.id;
+      }, { timeout: 5_000 });
+      return { id, creating };
+    }
+
+    it('close() stops the agent, ends the create and frees the checkout', async () => {
+      const store = await SessionStore.open(dataDir);
+      const manager = makeManager(store, scenarioPath);
+      const { id, creating } = await startHangingCreate(manager, store);
+
+      await manager.close(id);
+
+      expect(await creating).not.toBe('created');
+      expect(await agentRunning(scenarioPath)).toBe(false);
+      expect((await store.get(id))?.status).toBe('idle');
+
+      await writeScenario();
+      const second = await manager.create({ repo: repoDir, choice: { kind: 'current' }, team: agyTeam, prompt: 'Again' });
+      await waitForStatus(manager, store, second.id, 'idle');
+      await manager.closeAll();
+    }, 20_000);
+
+    it('closeAll() stops the agent and settles during startup', async () => {
+      const store = await SessionStore.open(dataDir);
+      const manager = makeManager(store, scenarioPath);
+      const { creating } = await startHangingCreate(manager, store);
+
+      await manager.closeAll();
+
+      expect(await creating).not.toBe('created');
+      expect(await agentRunning(scenarioPath)).toBe(false);
+    }, 20_000);
+
+    it('delete() stops the agent and the session does not come back', async () => {
+      const store = await SessionStore.open(dataDir);
+      const manager = makeManager(store, scenarioPath);
+      const { id, creating } = await startHangingCreate(manager, store);
+
+      await manager.delete(id, { removeWorktree: false });
+
+      expect(await creating).not.toBe('created');
+      expect(await agentRunning(scenarioPath)).toBe(false);
+      expect(await store.get(id)).toBeNull();
+    }, 20_000);
+
+    it('close() stops the agent and ends an open that hangs on initialize', async () => {
+      const store = await SessionStore.open(dataDir);
+      const manager = makeManager(store, scenarioPath);
+      await writeScenario();
+      const session = await manager.create({ repo: repoDir, choice: { kind: 'current' }, team: agyTeam, prompt: 'Hello' });
+      await waitForStatus(manager, store, session.id, 'idle');
+      await manager.close(session.id);
+      await writeScenario('initialize');
+
+      const opening = manager.open(session.id).then(() => 'opened', (err: Error) => err.message);
+      await vi.waitFor(async () => expect(await agentRunning(scenarioPath)).toBe(true), { timeout: 5_000 });
+      await manager.close(session.id);
+
+      expect(await opening).not.toBe('opened');
+      expect(await agentRunning(scenarioPath)).toBe(false);
+    }, 20_000);
+
+    it('fails startup with a clear message when the agent does not answer session/load or session/new in time', async () => {
+      const store = await SessionStore.open(dataDir);
+      const manager = makeManager(store, scenarioPath, { agentStartupTimeoutMs: 2_000 });
+      await writeScenario();
+      const session = await manager.create({ repo: repoDir, choice: { kind: 'current' }, team: agyTeam, prompt: 'Hello' });
+      await waitForStatus(manager, store, session.id, 'idle');
+      await manager.close(session.id);
+
+      await writeScenario('session/load');
+      await expect(manager.open(session.id)).rejects.toThrow('The agent did not answer "session/load" within 2 seconds');
+      expect((await store.get(session.id))?.status).toBe('error');
+      expect(await agentRunning(scenarioPath)).toBe(false);
+
+      await writeScenario('session/new');
+      await expect(manager.create({ repo: repoDir, choice: { kind: 'current' }, team: agyTeam, prompt: 'Again' }))
+        .rejects.toThrow('The agent did not answer "session/new" within 2 seconds');
+      const failed = (await store.list()).find((meta) => meta.id !== session.id);
+      expect(failed?.status).toBe('error');
+      expect(await agentRunning(scenarioPath)).toBe(false);
+    }, 30_000);
   });
 
   it('tracks an open blocked on its first metadata read during shutdown', async () => {

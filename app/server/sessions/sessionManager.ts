@@ -30,7 +30,7 @@ import {
 import type { ContentBlock } from '@agentclientprotocol/sdk';
 import { configureCoordinatorSession } from '../acp/sessionConfiguration.js';
 import { preflight } from '../acp/preflight.js';
-import { AcpClient, type ClientHandlers, type ExitInfo, type PermissionAnswer } from '../acp/acpClient.js';
+import { AcpClient, type ClientHandlers, type ExitInfo, type PermissionAnswer, type StartOptions } from '../acp/acpClient.js';
 import { buildLaunch } from '../acp/launchers.js';
 import { createActivityProjection, createStageReferenceProjection } from '../activity/activity.js';
 import { loadCatalog } from '../catalog/catalog.js';
@@ -107,6 +107,7 @@ export interface SessionManagerOptions {
   permissionBroker?: PermissionBroker;
   stageWatcher?: StageWatcher;
   planWatcher?: PlanWatcher;
+  agentStartupTimeoutMs?: number;
 }
 
 type CheckoutOwner = Pick<SessionMeta, 'id' | 'title'>;
@@ -415,6 +416,7 @@ export class SessionManager {
   private createQueue: Promise<void> = Promise.resolve();
   private readonly preLaunchRuns = new Map<string, Promise<void>>();
   private shuttingDown = false;
+  private readonly agentStartupTimeoutMs: number | undefined;
 
   constructor(opts: SessionManagerOptions) {
     this.store = opts.store;
@@ -426,6 +428,7 @@ export class SessionManager {
     this.onPermissionHandler = opts.onPermission;
     this.stageWatcher = opts.stageWatcher;
     this.planWatcher = opts.planWatcher;
+    this.agentStartupTimeoutMs = opts.agentStartupTimeoutMs;
     if (opts.onEvent) {
       this.listeners.add(opts.onEvent);
     }
@@ -691,9 +694,7 @@ export class SessionManager {
         planPath: this.store.planPath(id),
       });
 
-      const client = await AcpClient.start(launchSpec, this.makeHandlers(active));
-      active.client = client;
-      client.onExit((info) => this.handleUnexpectedExit(active, info));
+      const client = await AcpClient.start(launchSpec, this.makeHandlers(active), this.clientStartOptions(active));
       this.assertStillStarting(active);
 
       const created = await client.newSession({
@@ -862,9 +863,7 @@ export class SessionManager {
           planPath: this.store.planPath(id),
         });
 
-        const client = await AcpClient.start(launchSpec, this.makeHandlers(active));
-        active.client = client;
-        client.onExit((info) => this.handleUnexpectedExit(active, info));
+        const client = await AcpClient.start(launchSpec, this.makeHandlers(active), this.clientStartOptions(active));
         assertStillOpening(active);
 
         active.replayingLoad = true;
@@ -1778,6 +1777,16 @@ export class SessionManager {
           }
         }
       },
+    };
+  }
+
+  private clientStartOptions(active: ActiveSession): StartOptions {
+    return {
+      onSpawn: (client) => {
+        active.client = client;
+        client.onExit((info) => this.handleUnexpectedExit(active, info));
+      },
+      ...(this.agentStartupTimeoutMs !== undefined ? { startupTimeoutMs: this.agentStartupTimeoutMs } : {}),
     };
   }
 

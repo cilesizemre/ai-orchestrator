@@ -50,6 +50,7 @@ interface ScenarioStep {
 
 interface ScenarioFile {
   loadDelayMs?: number;
+  hangOn?: 'initialize' | 'session/new' | 'session/load';
   steps: ScenarioStep[];
 }
 
@@ -317,6 +318,12 @@ async function executeStep(
   return null;
 }
 
+async function hangIfAsked(method: ScenarioFile['hangOn']): Promise<void> {
+  if (scenario.hangOn === method) {
+    await new Promise<never>(() => {});
+  }
+}
+
 const sessions = new Map<string, SessionState>();
 let nextSessionNumber = 1;
 
@@ -333,26 +340,30 @@ function createSessionState(id: string): SessionState {
 }
 
 const acpApp = agent()
-  .onRequest('initialize', () => ({
-    protocolVersion: PROTOCOL_VERSION,
-    agentCapabilities: {
-      loadSession: true,
-      promptCapabilities: { image: true, embeddedContext: true },
-      sessionCapabilities: {
-        systemPrompt: { mode: { override: {} } },
-        close: {},
-        resume: {},
-        list: {},
+  .onRequest('initialize', async () => {
+    await hangIfAsked('initialize');
+    return {
+      protocolVersion: PROTOCOL_VERSION,
+      agentCapabilities: {
+        loadSession: true,
+        promptCapabilities: { image: true, embeddedContext: true },
+        sessionCapabilities: {
+          systemPrompt: { mode: { override: {} } },
+          close: {},
+          resume: {},
+          list: {},
+        },
       },
-    },
-    agentInfo: {
-      name: 'fake-acp-agent',
-      title: 'Fake ACP Agent',
-      version: '1.0.0',
-    },
-    authMethods: [],
-  }))
+      agentInfo: {
+        name: 'fake-acp-agent',
+        title: 'Fake ACP Agent',
+        version: '1.0.0',
+      },
+      authMethods: [],
+    };
+  })
   .onRequest('session/new', async ({ client }) => {
+    await hangIfAsked('session/new');
     const id = `fake-session-${nextSessionNumber++}`;
     const state = createSessionState(id);
     const dummySignal = new AbortController().signal;
@@ -371,6 +382,7 @@ const acpApp = agent()
     };
   })
   .onRequest('session/load', async ({ params, client }) => {
+    await hangIfAsked('session/load');
     if (typeof scenario.loadDelayMs === 'number' && scenario.loadDelayMs > 0) {
       await waitWithSignal(scenario.loadDelayMs, new AbortController().signal);
     }

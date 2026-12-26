@@ -39,10 +39,16 @@ export interface NewSessionResult {
   modes: unknown;
 }
 
+export interface StartOptions {
+  onSpawn?: (client: AcpClient) => void;
+  startupTimeoutMs?: number;
+}
+
 const MAX_STDERR_LINES = 50;
 const CLOSE_TERM_MS = 1_000;
 const CLOSE_KILL_MS = 2_000;
 const GROUP_POLL_MS = 50;
+const DEFAULT_STARTUP_TIMEOUT_MS = 120_000;
 
 const liveProcessGroups = new Set<number>();
 let exitCleanupInstalled = false;
@@ -80,6 +86,11 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, ms).unref();
   });
+}
+
+function formatSeconds(ms: number): string {
+  const seconds = ms / 1000;
+  return `${seconds} ${seconds === 1 ? 'second' : 'seconds'}`;
 }
 
 function nodeToWebWritable(nodeStream: Writable): WritableStream<Uint8Array> {
@@ -199,12 +210,15 @@ export class AcpClient {
   private exitInfo: ExitInfo | null = null;
   private readonly exitPromise: Promise<ExitInfo>;
   private closingPromise: Promise<void> | null = null;
+  private readonly startupTimeoutMs: number;
 
   private constructor(
     child: ChildProcessByStdio<Writable, Readable, Readable>,
     handlers: ClientHandlers,
+    startupTimeoutMs: number,
   ) {
     this.child = child;
+    this.startupTimeoutMs = startupTimeoutMs;
     child.stdin.on('error', () => {});
 
     child.stderr.setEncoding('utf8');
@@ -267,7 +281,7 @@ export class AcpClient {
     });
   }
 
-  static async start(spec: LaunchSpec, handlers: ClientHandlers): Promise<AcpClient> {
+  static async start(spec: LaunchSpec, handlers: ClientHandlers, options: StartOptions = {}): Promise<AcpClient> {
     const child = spawn(spec.command, spec.args, {
       cwd: spec.cwd,
       env: spec.env,
@@ -279,15 +293,16 @@ export class AcpClient {
       trackProcessGroup(child.pid);
     }
 
-    const instance = new AcpClient(child, handlers);
+    const instance = new AcpClient(child, handlers, options.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS);
+    options.onSpawn?.(instance);
     try {
-      await instance.connection.agent.request('initialize', {
+      await instance.withStartupLimit('initialize', instance.connection.agent.request('initialize', {
         protocolVersion: PROTOCOL_VERSION,
         clientCapabilities: {
           fs: { readTextFile: false, writeTextFile: false },
           terminal: false,
         },
-      });
+      }));
       return instance;
     } catch (err) {
       await instance.close();
@@ -309,7 +324,7 @@ export class AcpClient {
         : {}),
       ...(p.meta !== undefined ? { _meta: p.meta } : {}),
     };
-    const res = await this.connection.agent.request('session/new', params);
+    const res = await this.withStartupLimit('session/new', this.connection.agent.request('session/new', params));
     return {
       sessionId: res.sessionId,
       configOptions: res.configOptions ?? [],
@@ -325,7 +340,7 @@ export class AcpClient {
       ...(meta !== undefined ? { _meta: meta } : {}),
       ...(systemPrompt !== undefined ? { systemPrompt: { mode: 'append' as const, content: [{ type: 'text' as const, text: systemPrompt }] } } : {}),
     };
-    const res = await this.connection.agent.request('session/load', params);
+    const res = await this.withStartupLimit('session/load', this.connection.agent.request('session/load', params));
     return { sessionId: id, configOptions: res.configOptions ?? [], modes: res.modes ?? null };
   }
 
@@ -408,6 +423,20 @@ export class AcpClient {
     }
     await this.exitPromise;
     liveProcessGroups.delete(pid);
+  }
+
+  private async withStartupLimit<T>(method: string, request: Promise<T>): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error(`The agent did not answer "${method}" within ${formatSeconds(this.startupTimeoutMs)}`));
+      }, this.startupTimeoutMs);
+    });
+    try {
+      return await Promise.race([request, timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private isTreeAlive(pid: number): boolean {

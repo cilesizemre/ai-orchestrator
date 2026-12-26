@@ -383,6 +383,31 @@ describe('AcpClient', () => {
     }
   });
 
+  it('rejects start with a clear message and stops the agent when initialize is not answered in time', async () => {
+    const scenarioPath = path.join(tempDir, 'hang-on-initialize.json');
+    await fs.writeFile(scenarioPath, JSON.stringify({ hangOn: 'initialize', steps: [] }));
+    let exited!: Promise<void>;
+    const starting = AcpClient.start(
+      launchForScenario(scenarioPath),
+      {
+        onUpdate() {},
+        async onPermission() {
+          return { cancelled: true };
+        },
+        onRaw() {},
+      },
+      {
+        startupTimeoutMs: 1_500,
+        onSpawn(client) {
+          exited = new Promise((resolve) => client.onExit(() => resolve()));
+        },
+      },
+    );
+
+    await expect(starting).rejects.toThrow('The agent did not answer "initialize" within 1.5 seconds');
+    await exited;
+  }, 10_000);
+
   it('rejects start promptly when the agent binary does not exist', async () => {
     await expect(
       AcpClient.start(
