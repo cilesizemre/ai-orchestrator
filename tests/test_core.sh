@@ -194,6 +194,31 @@ test_incomplete_flag_is_saved() {
   assert_eq child_failed "$(jq -r .reason "$sdir/summary.json")" "failed reason"
 }
 
+test_adapter_stop_without_result_is_incomplete() {
+  local rc=0 sdir
+  impl_env
+  make_repo "$TEST_TMP/repo"
+  STUB_RUN=false impl_run --pick stub:x:low || rc=$?
+  assert_eq 5 "$rc" "exit: $(cat "$TEST_TMP/err")"
+  sdir=$(only_stage)
+  assert_no_file "$sdir/round-1/adapter.result"
+  assert_eq "${sdir##*/}" "$(summary_value stage_id "$TEST_TMP/out")" "stage_id"
+  assert_eq child_incomplete "$(summary_value reason "$TEST_TMP/out")" "reason"
+  grep -qxF 'ERROR: the adapter stopped without a result (exit 1)' "$TEST_TMP/out" || fail "note missing: $(cat "$TEST_TMP/out")"
+  assert_eq failed "$(cat "$sdir/round-1/outcome")" "outcome"
+  assert_eq 5 "$(cat "$sdir/round-1/exit-code")" "exit-code file"
+  assert_eq 1 "$(cat "$sdir/round-1/incomplete")" "incomplete file"
+  assert_eq published "$(cat "$sdir/round-1/disposition")" "disposition"
+  jq -e '.status == "failed" and (.notes | index("ERROR: the adapter stopped without a result (exit 1)") != null)' \
+    "$sdir/round-1/summary.json" >/dev/null || fail "round summary"
+  jq -e '.final_status == "failed" and .reason == "child_incomplete" and .exit_code == 5' "$sdir/summary.json" >/dev/null || fail "stage summary"
+  printf 'Continue.\n' >"$TEST_TMP/feedback.md"
+  rc=0
+  "$IMPL" resume "${sdir##*/}" "$TEST_TMP/feedback.md" --pick stub:x:low >"$TEST_TMP/out2" 2>"$TEST_TMP/err2" || rc=$?
+  assert_eq 0 "$rc" "resume exit: $(cat "$TEST_TMP/err2")"
+  assert_eq 2 "$(summary_value round "$TEST_TMP/out2")" "resumed round"
+}
+
 test_resume_mismatch_reason() {
   local rc=0 sdir sid
   impl_env

@@ -759,13 +759,11 @@ stop_child_group() {
 load_adapter_result() {
   local rc=$1 child_rc="" hint=""
   if [ ! -f "$RDIR/adapter.result" ]; then
-    if [ -f "$RDIR/adapter.timed-out" ]; then
-      [ "$rc" != 0 ] || rc=124
-      CHILD_RC=$rc
-      return 0
+    if [ "$rc" = 0 ]; then
+      if [ -f "$RDIR/adapter.timed-out" ]; then rc=124; else rc=2; fi
     fi
-    [ "$rc" != 0 ] || rc=2
-    exit "$rc"
+    CHILD_RC=$rc
+    return 0
   fi
   { IFS= read -r child_rc || true; IFS= read -r hint || true; } < "$RDIR/adapter.result"
   case $child_rc in ''|*[!0-9]*) child_rc=2 ;; esac
@@ -832,7 +830,7 @@ run_child() {
   checkout_guard_state > "$RDIR/git-guard.after"
   guard_changes "$RDIR/git-guard.before" "$RDIR/git-guard.after" > "$RDIR/git-config.changed"
   reset_outcome
-  if [ -f "$RDIR/adapter.timed-out" ]; then
+  if [ -f "$RDIR/adapter.timed-out" ] || [ ! -f "$RDIR/adapter.result" ]; then
     [ -f "$RDIR/child.out" ] || : > "$RDIR/child.out"
     [ -f "$RDIR/stderr.log" ] || : > "$RDIR/stderr.log"
   fi
@@ -840,6 +838,9 @@ run_child() {
   if [ "$O_TIMED_OUT" = 1 ] || [ -f "$RDIR/adapter.timed-out" ]; then
     O_TIMED_OUT=1 O_INCOMPLETE=1 O_STATUS=failed O_EXIT_HINT=""
     add_note "ERROR: timed out after $IMPL_ROUND_TIMEOUT seconds"
+  elif [ ! -f "$RDIR/adapter.result" ]; then
+    O_INCOMPLETE=1 O_STATUS=failed O_EXIT_HINT=""
+    add_note "ERROR: the adapter stopped without a result (exit $CHILD_RC)"
   fi
   cd "$PWD_BEFORE" || die 2 "cannot return to $PWD_BEFORE"
 }
