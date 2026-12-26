@@ -22,9 +22,12 @@ import time
 PROTECTED_FILE = Path(__file__).resolve().parent.parent / 'config' / 'protected-paths'
 SCALE = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
 BASE_READ = {'ls', 'cat', 'head', 'tail', 'wc', 'rg', 'grep', 'find'}
-FORBIDDEN = {'rm', 'rmdir', 'mv', 'sudo', 'security', 'sh', 'bash', 'zsh',
-             'fish', 'env', 'eval', 'exec', 'xargs', 'perl', 'ruby',
+FORBIDDEN = {'rm', 'rmdir', 'mv', 'sudo', 'security', 'sh', 'bash', 'zsh', 'dash', 'ksh', 'csh', 'tcsh',
+             'fish', 'env', 'eval', 'exec', 'xargs', 'perl', 'ruby', 'osascript', 'awk', 'gawk', 'nawk', 'mawk',
              'curl', 'wget', 'ssh', 'git-upload-pack'}
+NODE = {'node', 'nodejs'}
+PYTHON = {'python', 'pythonw', 'pypy'}
+DENIED_PROGRAM = 'shell wrappers, interpreters and destructive executables are denied'
 CONFIG = {
     'approval_policy': 'never', 'approvals_reviewer': 'user',
     'sandbox_mode': 'read-only', 'default_permissions': ':read-only',
@@ -118,6 +121,28 @@ def toml(value):
 
 def config_args(config):
     return [part for key, value in config.items() for part in ('-c', key + '=' + toml(value))]
+
+
+def program_family(name):
+    return re.split(r'[-.]?[0-9]', name.casefold(), maxsplit=1)[0]
+
+
+def git_command(executable, argv):
+    if len(argv) < 2 or argv[1] not in ('status', 'diff', 'log', 'show'):
+        raise Failure('only git status, diff, log and show are allowed')
+    if any(re.match(r'^-[cC]', x) or x.startswith('--no-index') for x in argv[2:]):
+        raise Failure('git context overrides are denied')
+    if argv[1] == 'status':
+        return [executable] + argv[1:]
+    return [executable, argv[1], '--no-ext-diff', '--no-textconv'] + argv[2:]
+
+
+def runs_test_runner(families, argv):
+    if families & NODE and not (len(argv) > 1 and argv[1] == '--test'):
+        return False
+    if families & PYTHON and not (len(argv) > 2 and argv[1:3] in (['-m', 'pytest'], ['-m', 'unittest'])):
+        return False
+    return not any(x in ('-e', '-c', '--eval', '--print', '-p', '--import', '--require', '-r') or x.startswith(('--eval=', '--import=', '--require=')) for x in argv[1:])
 
 
 def valid_session(value):
@@ -234,34 +259,28 @@ class Policy:
     def command(self, argv):
         if not isinstance(argv, list) or not argv or len(argv) > 256 or any(not isinstance(x, str) or '\x00' in x or '\n' in x or '\r' in x for x in argv):
             raise Failure('argv must be a nonempty string array')
-        if not re.fullmatch('[A-Za-z0-9][A-Za-z0-9._+-]*', argv[0]) or argv[0] in FORBIDDEN:
-            raise Failure('shell wrappers, interpreters and destructive executables are denied')
+        program = program_family(argv[0])
+        if not re.fullmatch('[A-Za-z0-9][A-Za-z0-9._+-]*', argv[0]) or program in FORBIDDEN:
+            raise Failure(DENIED_PROGRAM)
         if any(any(c in arg for c in ('`', '$', '>', '<', ';', '|', '&')) for arg in argv):
             raise Failure('shell syntax is not allowed')
         if any(re.match(r'^(--(output|pre|pre-glob|hostname-bin|ext-diff|textconv|config-env|git-dir|work-tree|exec-path)(=|$)|-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)$)', arg) for arg in argv[1:]):
             raise Failure('flags that execute commands, change git context, or write output are denied')
-        if argv[0] == 'git':
-            if len(argv) < 2 or argv[1] not in ('status', 'diff', 'log', 'show'):
-                raise Failure('only git status, diff, log and show are allowed')
-            if any(re.match(r'^-[cC]', x) or x.startswith('--no-index') for x in argv[2:]):
-                raise Failure('git context overrides are denied')
-        elif argv[0] not in BASE_READ and not any(fnmatch.fnmatchcase(shlex.join(argv), pattern) for pattern in self.allow):
+        if argv[0] != 'git' and argv[0] not in BASE_READ and not any(fnmatch.fnmatchcase(shlex.join(argv), pattern) for pattern in self.allow):
             raise Failure('command is not in --allow')
-        if argv[0] in ('node', 'python', 'python3'):
-            if argv[0] == 'node':
-                safe_test = len(argv) > 1 and argv[1] == '--test'
-            else:
-                safe_test = len(argv) > 2 and argv[1:3] in (['-m', 'pytest'], ['-m', 'unittest'])
-            if not safe_test or any(x in ('-e', '-c', '--eval', '--print', '-p', '--import', '--require', '-r') or x.startswith(('--eval=', '--import=', '--require=')) for x in argv[1:]):
-                raise Failure('interpreters require an explicitly allowed test-runner invocation without inline code')
         executable = shutil.which(argv[0])
         if not executable:
             raise Failure('executable not found: ' + argv[0])
         resolved = Path(executable).resolve()
         if resolved == self.repo or self.repo in resolved.parents:
             raise Failure('executables inside the writable workspace are denied')
-        if argv[0] == 'git' and argv[1] in ('diff', 'log', 'show'):
-            return [str(resolved), argv[1], '--no-ext-diff', '--no-textconv'] + argv[2:]
+        families = {program, program_family(resolved.name)}
+        if families & FORBIDDEN:
+            raise Failure(DENIED_PROGRAM)
+        if 'git' in families:
+            return git_command(str(resolved), argv)
+        if families & (NODE | PYTHON) and not runs_test_runner(families, argv):
+            raise Failure('interpreters require an explicitly allowed test-runner invocation without inline code')
         return [str(resolved)] + argv[1:]
 
 

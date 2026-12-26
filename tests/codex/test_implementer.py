@@ -114,6 +114,36 @@ class ImplementerTests(unittest.TestCase):
             with self.subTest(argv=argv), self.assertRaises(impl.Failure):
                 policy.command(argv)
 
+    def link_programs(self, links):
+        bin_dir = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, bin_dir)
+        for name, target in links.items():
+            (bin_dir / name).symlink_to(target)
+        path = mock.patch.dict(os.environ, {'PATH': str(bin_dir) + os.pathsep + os.environ['PATH']})
+        path.start()
+        self.addCleanup(path.stop)
+
+    def test_commands_deny_every_shell_family_and_case(self):
+        self.link_programs({'tool': '/bin/dash', 'GIT': shutil.which('git'), 'git2tool': '/usr/bin/true'})
+        policy = impl.Policy(self.repo, ['*'])
+        for argv in (['dash', '-c', 'id'], ['ksh'], ['csh'], ['tcsh'], ['osascript', '-e', 'x'],
+                     ['awk', 'BEGIN{}'], ['gawk', 'x'], ['perl5.34', '-e', 'x'], ['BASH', '-c', 'x'],
+                     ['RM', 'x'], ['tool', '-c', 'id']):
+            with self.subTest(argv=argv), self.assertRaisesRegex(impl.Failure, 'destructive'):
+                policy.command(argv)
+        with self.assertRaisesRegex(impl.Failure, 'only git status'):
+            policy.command(['GIT', 'commit'])
+        with self.assertRaisesRegex(impl.Failure, 'not in --allow'):
+            self.policy.command(['git2tool', 'status'])
+
+    def test_versioned_and_linked_interpreters_need_test_runner(self):
+        self.link_programs({'python3.11': sys.executable, 'PYTHON3': sys.executable, 'runner': sys.executable})
+        policy = impl.Policy(self.repo, ['*'])
+        self.assertEqual(policy.command(['python3.11', '-m', 'pytest', 'tests'])[1:], ['-m', 'pytest', 'tests'])
+        for argv in (['python3.11', '-c', 'print(1)'], ['PYTHON3', '-c', 'x'], ['runner', '-c', 'print(1)']):
+            with self.subTest(argv=argv), self.assertRaisesRegex(impl.Failure, 'test-runner'):
+                policy.command(argv)
+
     def test_unique_sandbox_profiles_and_nested_protection(self):
         (self.repo / 'nested/.codex').mkdir(parents=True)
         (self.repo / 'nested/.codex/config.toml').write_text('protected')
