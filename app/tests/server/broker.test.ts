@@ -360,6 +360,73 @@ describe('PermissionBroker', () => {
     expect(await pending).toEqual({ cancelled: true });
   });
 
+  it('asks for Codex network and extra-permission approvals without auto-allowing or offering a rule', async () => {
+    const createdAt = '2026-11-26T00:00:00.000Z';
+    await settingsStore.update({
+      permissionRules: [
+        { id: 'rule-curl', repo: '/work/demo', kind: 'execute', pattern: 'curl', createdAt },
+        { id: 'rule-nc', repo: '/work/demo', kind: 'execute', pattern: 'nc', createdAt },
+        { id: 'rule-npm', repo: '/work/demo', kind: 'execute', pattern: 'npm test', createdAt },
+      ],
+    });
+    const options = [
+      { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+      { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
+    ];
+    const requests = [
+      {
+        toolCall: {
+          toolCallId: 'net-https',
+          kind: 'execute',
+          title: 'https network access to example.com',
+          rawInput: { command: 'curl https://example.com', cwd: '/work/demo', url: 'https://example.com' },
+        },
+        options,
+      },
+      {
+        toolCall: {
+          toolCallId: 'net-tcp',
+          kind: 'execute',
+          title: 'tcp network access to example.com',
+          rawInput: { command: 'nc example.com 443', cwd: '/work/demo' },
+          content: [{ type: 'content', content: { type: 'text', text: 'tcp access to example.com' } }],
+        },
+        options,
+      },
+      {
+        toolCall: {
+          toolCallId: 'extra-perms',
+          kind: 'execute',
+          title: 'Run command',
+          rawInput: { command: 'npm test', cwd: '/work/demo', additionalPermissions: { fileSystem: { write: ['/tmp/out'] } } },
+        },
+        options,
+      },
+      {
+        toolCall: { toolCallId: 'meta-net', kind: 'execute', title: 'Run command', rawInput: { command: 'curl https://example.com' } },
+        options,
+        _meta: { permission_prompt: { version: 1, title: 'Allow network access?' } },
+      },
+    ];
+
+    for (const request of requests) {
+      const events: ServerEvent[] = [];
+      const broker = new PermissionBroker({
+        settingsStore,
+        getSessionContext: () => ({ repo: '/work/demo', checkoutPath: '/work/demo' }),
+        onEvent: (event) => {
+          events.push(event);
+        },
+      });
+      const pending = broker.request('sess-1', request);
+      const reqEvent = await waitForRequest(events);
+      expect(reqEvent.rule).toBeUndefined();
+      expect(events.some((e) => e.type === 'permission.resolved' && e.autoAllowed === true)).toBe(false);
+      broker.cancelSession('sess-1', 'expired');
+      expect(await pending).toEqual({ cancelled: true });
+    }
+  });
+
   it('asks for MCP and sandbox approvals even when old title rules are saved', async () => {
     const createdAt = '2026-11-26T00:00:00.000Z';
     await settingsStore.update({

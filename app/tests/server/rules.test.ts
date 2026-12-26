@@ -349,6 +349,61 @@ describe('permission rules', () => {
     }
   });
 
+  it('never matches or saves command rules for Codex network or extra-permission approvals', () => {
+    const cases: Array<{ rule: string; request: PermissionRequestInfo }> = [
+      {
+        rule: 'curl',
+        request: {
+          repo: REPO,
+          checkoutPath: REPO,
+          toolCall: {
+            kind: 'execute',
+            title: 'https network access to example.com',
+            rawInput: { command: 'curl https://example.com', cwd: REPO, url: 'https://example.com' },
+          },
+        },
+      },
+      {
+        rule: 'nc',
+        request: {
+          repo: REPO,
+          checkoutPath: REPO,
+          toolCall: {
+            kind: 'execute',
+            title: 'tcp network access to example.com',
+            rawInput: { command: 'nc example.com 443', cwd: REPO },
+            content: [{ type: 'content', content: { type: 'text', text: 'tcp access to example.com' } }],
+          },
+        },
+      },
+      {
+        rule: 'npm test',
+        request: {
+          repo: REPO,
+          checkoutPath: REPO,
+          toolCall: {
+            kind: 'execute',
+            title: 'Run command',
+            rawInput: { command: 'npm test', cwd: REPO, additionalPermissions: { fileSystem: { write: ['/tmp/out'] } } },
+          },
+        },
+      },
+      {
+        rule: 'npm test',
+        request: {
+          repo: REPO,
+          checkoutPath: REPO,
+          toolCall: { kind: 'execute', title: 'Run command', rawInput: { command: 'npm test', cwd: REPO } },
+          meta: { permission_prompt: { version: 1, title: 'Grant permissions?' } },
+        },
+      },
+    ];
+    for (const { rule, request } of cases) {
+      expect(savableRuleFor(request), rule).toBeNull();
+      expect(matches(makeRule({ repo: REPO, kind: 'execute', pattern: rule }), request), rule).toBe(false);
+    }
+  });
+
   it('compares repo and checkout paths across symlinks via realpath', async () => {
     const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'ai-orch-rules-'));
     dirsToClean.push(tmp);

@@ -165,7 +165,13 @@ export class PermissionBroker {
     const context = this.getSessionContext(sessionId);
     const repo = context?.repo ?? '';
     const checkoutPath = context?.checkoutPath ?? repo;
-    const requestInfo = { repo, checkoutPath, toolCall, earlierFiles: this.earlierFiles(sessionId, toolCall) };
+    const requestInfo = {
+      repo,
+      checkoutPath,
+      toolCall,
+      earlierFiles: this.earlierFiles(sessionId, toolCall),
+      meta: isRecord(req) ? req._meta : undefined,
+    };
 
     const settings = await this.settingsStore.read();
     const matchedRule = repo

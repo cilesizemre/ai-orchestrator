@@ -24,6 +24,7 @@ export interface PermissionRequestInfo {
   earlierFiles?: Partial<ToolCallFiles>;
   kind?: string;
   command?: string;
+  meta?: unknown;
 }
 
 // Reject chaining, background jobs, pipes, expansion, escapes, redirects and newlines.
@@ -178,6 +179,46 @@ function normalizeKind(rawKind: string | undefined): PermissionRuleKind {
   return 'other';
 }
 
+const EXTRA_PERMISSION_INPUT_KEYS = ['url', 'additionalPermissions', 'permissions', 'networkApprovalContext'] as const;
+const EXTRA_PERMISSION_PROMPT_TITLES = new Set(['Allow network access?', 'Grant permissions?']);
+// Match Codex non-HTTP network approval titles such as "tcp network access to example.com".
+const NETWORK_TITLE_RE = /^\S+ network access to \S+$/;
+// Match Codex network approval text blocks such as "tcp access to example.com".
+const NETWORK_CONTENT_RE = /^\S+ access to \S+$/;
+
+function hasNetworkContentBlock(content: unknown): boolean {
+  if (!Array.isArray(content)) {
+    return false;
+  }
+  return content.some((entry) => {
+    if (!isRecord(entry) || !isRecord(entry.content)) {
+      return false;
+    }
+    return entry.type === 'content' && entry.content.type === 'text' &&
+      typeof entry.content.text === 'string' && NETWORK_CONTENT_RE.test(entry.content.text);
+  });
+}
+
+function requestsExtraExecutePermissions(toolCall: unknown, meta?: unknown): boolean {
+  if (isRecord(toolCall)) {
+    for (const source of [toolCall.rawInput, toolCall.args]) {
+      if (!isRecord(source)) {
+        continue;
+      }
+      if (EXTRA_PERMISSION_INPUT_KEYS.some((key) => source[key] !== undefined && source[key] !== null)) {
+        return true;
+      }
+    }
+    if (typeof toolCall.title === 'string' && NETWORK_TITLE_RE.test(toolCall.title) && hasNetworkContentBlock(toolCall.content)) {
+      return true;
+    }
+  }
+  if (isRecord(meta) && isRecord(meta.permission_prompt) && typeof meta.permission_prompt.title === 'string') {
+    return EXTRA_PERMISSION_PROMPT_TITLES.has(meta.permission_prompt.title);
+  }
+  return false;
+}
+
 function resolveRequestDetails(request: PermissionRequestInfo): {
   kind: PermissionRuleKind;
   command: string | null;
@@ -186,8 +227,11 @@ function resolveRequestDetails(request: PermissionRequestInfo): {
   const toolCall = request.toolCall;
   const rawKind = request.kind ?? (isRecord(toolCall) && typeof toolCall.kind === 'string' ? toolCall.kind : undefined);
   const kind = normalizeKind(rawKind);
-  const command = request.command ?? extractToolCommand(toolCall);
   const files = mergeToolCallFiles(request.earlierFiles, reportedToolCallFiles(toolCall));
+  if (kind === 'execute' && requestsExtraExecutePermissions(toolCall, request.meta)) {
+    return { kind: 'other', command: null, files };
+  }
+  const command = request.command ?? extractToolCommand(toolCall);
   return { kind, command, files };
 }
 
